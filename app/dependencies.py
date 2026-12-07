@@ -23,6 +23,7 @@ from fastapi import Depends, HTTPException, status
 
 from app.auth.dependency import get_current_user
 from app.auth.schemas import CurrentUser
+from app.services.account_deletion import AuthAdmin, GoTrueAdmin
 from app.services.accounts import (
     Account,
     AccountRepository,
@@ -30,7 +31,7 @@ from app.services.accounts import (
     AccountStatus,
 )
 from app.services.audit import AuditRepository
-from app.services.db import get_connection
+from app.services.db import erase_health_data, get_connection
 
 _STATUS_MESSAGES = {
     AccountStatus.PENDING: "Your account is waiting for approval",
@@ -76,6 +77,30 @@ def get_accounts(conn: Annotated[object, Depends(get_db)]) -> AccountRepository:
 def get_audit_log(conn: Annotated[object, Depends(get_db)]) -> AuditRepository:
     """Provide an ``AuditRepository`` on the request's connection."""
     return AuditRepository(conn)
+
+
+def get_auth_admin() -> AuthAdmin:
+    """Provide the Supabase Auth admin client (service_role key)."""
+    return GoTrueAdmin()
+
+
+def get_health_eraser() -> Callable[[str], dict[str, int]]:
+    """Provide the function erasing a user's cardiolab data."""
+    return erase_health_data
+
+
+def valid_user_id(user: Annotated[CurrentUser, Depends(get_current_user)]) -> str:
+    """Return the token subject if it is a user id (UUID), whatever the account.
+
+    Raises:
+        HTTPException: 403 ``account_missing`` if the subject is not a UUID.
+
+    """
+    try:
+        uuid.UUID(user.id)
+    except ValueError:
+        raise forbidden("account_missing", "No account exists for this user") from None
+    return user.id
 
 
 def get_account(

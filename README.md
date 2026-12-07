@@ -53,6 +53,7 @@ cp .env.example .env
 | `DB_SCHEMA` | Application schema: API tables and migration tracking (see [Database migrations](#database-migrations)). Default: `cardioanalysis` | `cardioanalysis` |
 | `SUPABASE_URL` | URL of the Supabase API gateway | `http://localhost:8000` |
 | `SUPABASE_JWT_SECRET` | `JWT_SECRET` of the Supabase stack, used to verify access tokens (HS256) | — |
+| `SUPABASE_SERVICE_ROLE_KEY` | `SERVICE_ROLE_KEY` of the Supabase stack. Only used to delete Supabase Auth users ([account deletion](#account-deletion)); never logged nor returned. Empty → the deletion routes answer `503` | — |
 | `DB_HOST_TEST`, `DB_PORT_TEST`, `DB_NAME_TEST`, `DB_USER_TEST`, `DB_PASSWORD_TEST` | Test database for integration tests (see [Development](#development)) | `localhost`, `5432`… |
 | `ENV_FILE` | Alternative env file to load instead of `.env` | `.env.nas` |
 | `SUPABASE_DIR`, `SUPABASE_ENV_FILE` | Local Supabase stack started by `tests/conftest.py` for integration tests (folder relative to the project root, env file relative to that folder). Defaults: `../cardioanalysis-supabase-local-nas`, `local/.env` | `local/auth`, `.env` (stack from `example/auth`) |
@@ -132,13 +133,15 @@ cardioanalysis-api/
 │   ├── dependencies.py      # get_account, require_status, require_admin (JWT + accounts)
 │   ├── routers/             # HTTP endpoints — no business logic
 │   │   ├── health.py        # GET /health
-│   │   ├── auth.py          # /v1/me (read, update, onboarding)
-│   │   └── admin.py         # /v1/admin (accounts, status changes, journal)
+│   │   ├── auth.py          # /v1/me (read, update, onboarding, delete)
+│   │   ├── admin.py         # /v1/admin (accounts, status changes, deletion, journal)
+│   │   └── erasure.py       # Account deletion shared by both, errors → HTTP
 │   ├── schemas/             # Pydantic models — request/response contracts
 │   └── services/            # Application logic — only layer that imports cardiolab
 │       ├── db.py            # PostgreSQL access, get_repository(), get_connection()
 │       ├── accounts.py      # accounts table, status transitions (AccountRepository)
 │       ├── audit.py         # audit_log table (administration journal)
+│       ├── account_deletion.py  # Erasure: cardiolab data, account, Supabase Auth user
 │       └── migrations.py    # Migration discovery and runner
 ├── tests/                   # Unit tests + integration tests (marker "integration")
 ├── example/auth/            # Self-hosted Supabase stack to deploy (see its README)
@@ -160,6 +163,7 @@ Planned modules are listed in the [Roadmap](#roadmap).
 | GET    | `/v1/me`                     | any            | User, account (`status`, `role`, `display_name`, `onboarding_completed`) and HRV profile. Rejected and suspended accounts get their status only (`profile: null`) |
 | PATCH  | `/v1/me`                     | approved       | Change the display name (`{"display_name": "..."}`, 1–50 characters). Email and password are changed through Supabase Auth |
 | POST   | `/v1/me/onboarding/complete` | approved       | Record that the welcome screens were seen (all devices) → `204` |
+| DELETE | `/v1/me`                     | any (a valid token is enough) | Delete the account, all its data and the login (see [Account deletion](#account-deletion)) → `204` |
 
 Business routes are versioned under `/v1`; `/health` stays at the root (Docker healthcheck, monitoring).
 
@@ -173,10 +177,13 @@ Protected routes expect `Authorization: Bearer <access token>`, the token being 
 | Not an administrator (`/v1/admin`) | 403 | `admin_only` |
 | Account not found (`/v1/admin`) | 404 | `account_not_found` |
 | Status change not allowed, or on one's own account (`/v1/admin`) | 409 | `invalid_transition` (+ `current_status`), `own_account` |
+| Deleting the only approved administrator | 409 | `last_admin` |
 | Invalid body or parameter | 422 | — |
+| Data deleted but not the Supabase Auth user: call again | 502 | `auth_deletion_failed` |
+| Account deletion not configured (`SUPABASE_SERVICE_ROLE_KEY`) | 503 | `auth_admin_unavailable` |
 | Database unreachable | 503 | — |
 
-403, 404 and 409 responses are `{"detail": {"code": "...", "message": "..."}}`: the front branches on `detail.code`.
+403, 404, 409, 502 and `auth_admin_unavailable` responses are `{"detail": {"code": "...", "message": "..."}}`: the front branches on `detail.code`.
 
 ### Administration
 
@@ -188,6 +195,7 @@ Reserved to **approved** accounts whose `accounts.role` is `admin` (never read f
 | GET    | `/v1/admin/accounts/{user_id}` | One account, with who changed its status last |
 | POST   | `/v1/admin/accounts/{user_id}/approve` · `/reject` · `/suspend` · `/reactivate` | Status change, recorded in the journal in the same transaction |
 | POST   | `/v1/admin/accounts/bulk` | `{"ids": [...], "action": "approve"}` (1–100 ids): each account processed independently, one result per id (`ok`, `status`, `code`) |
+| DELETE | `/v1/admin/accounts/{user_id}` | Delete an account, its data and its login → `204`; `404` only if nothing at all exists for this id; own account → `409 own_account` (use `DELETE /v1/me`) |
 | GET    | `/v1/admin/audit?action=&limit=&offset=` | Administration journal, newest first |
 
 Allowed transitions (anything else → `409 invalid_transition`; an administrator cannot change their own status → `409 own_account`):
@@ -197,6 +205,16 @@ pending ──approve──► approved ──suspend──► suspended
    │                     ▲                      │
    └──reject──► rejected  └──────reactivate─────┘
 ```
+
+### Account deletion
+
+Right to erasure (GDPR art. 17): `DELETE /v1/me` (the user) and `DELETE /v1/admin/accounts/{user_id}` (an administrator) delete, in this order:
+
+1. all the user's cardiolab data (measurements, sessions, HRV profile), in one transaction (`HRVRepository.delete_user_data`, cardiolab ≥ 0.6.0);
+2. the `accounts` row, with an `account.delete` journal entry in the same transaction (`by`: `self` or `admin`, whether an account existed, number of health rows deleted; no name, no email);
+3. the Supabase Auth user, through the GoTrue admin API (`SUPABASE_SERVICE_ROLE_KEY`).
+
+Each step does nothing when its data is already gone, so the call is safe to repeat. If step 3 fails, the route answers `502 auth_deletion_failed`: the data is already deleted and calling again finishes the job (the user's token is still valid, `DELETE /v1/me` only needs a valid token, not an account). The only approved administrator cannot be deleted (`409 last_admin`). A token issued before the deletion stays cryptographically valid until it expires, but every other route answers `403 account_missing`.
 
 Planned endpoints are listed in the [Roadmap](#roadmap).
 

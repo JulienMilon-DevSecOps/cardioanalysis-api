@@ -3,6 +3,10 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from app.services.account_deletion import (
+    AuthAdminUnavailableError,
+    AuthDeletionError,
+)
 from app.services.accounts import (
     Account,
     AccountAction,
@@ -10,6 +14,7 @@ from app.services.accounts import (
     AccountNotFoundError,
     AccountRole,
     AccountStatus,
+    LastAdminError,
     next_status,
 )
 from app.services.audit import AuditEntry
@@ -77,6 +82,8 @@ class FakeAccountRepository:
         self.journal = journal or FakeAuditRepository()
         self.touched: list[str] = []
         self.audit_sources: list[str | None] = []
+        # order of the erasure steps, shared with FakeHealthData / FakeAuthAdmin
+        self.calls: list[str] = []
 
     def get(self, user_id: str) -> Account | None:
         """Return the account, or ``None``."""
@@ -178,3 +185,72 @@ class FakeAccountRepository:
     def touch_last_seen(self, user_id: str) -> None:
         """Record the call."""
         self.touched.append(user_id)
+
+    def _approved_admins(self) -> list[str]:
+        return [
+            a.user_id
+            for a in self.accounts.values()
+            if a.role is AccountRole.ADMIN and a.status is AccountStatus.APPROVED
+        ]
+
+    def is_last_admin(self, user_id: str) -> bool:
+        """Tell whether ``user_id`` is the only approved administrator."""
+        return self._approved_admins() == [user_id]
+
+    def delete(self, user_id: str, *, actor_id: str, health_rows: int = 0) -> bool:
+        """Delete the account and journal it, like the real repository."""
+        if self._approved_admins() == [user_id]:
+            raise LastAdminError(user_id)
+        deleted = self.accounts.pop(user_id, None) is not None
+        self.calls.append("account")
+        self.journal.add(
+            actor_id=actor_id,
+            action="account.delete",
+            target=user_id,
+            details={
+                "by": "self" if actor_id == user_id else "admin",
+                "account": deleted,
+                "health_rows": health_rows,
+            },
+        )
+        return deleted
+
+
+class FakeHealthData:
+    """Stands in for cardiolab's ``delete_user_data``: rows per user."""
+
+    def __init__(self, calls: list[str], **rows: int) -> None:
+        """Start with ``rows[user_id]`` health rows per user."""
+        self.rows = dict(rows)
+        self.calls = calls
+
+    def __call__(self, user_id: str) -> dict[str, int]:
+        """Erase the user's rows and return the count (idempotent)."""
+        self.calls.append("health")
+        return {"hrv_features": self.rows.pop(user_id, 0), "user_profiles": 0}
+
+
+class FakeAuthAdmin:
+    """Stands in for the GoTrue admin API: a set of user ids."""
+
+    def __init__(self, calls: list[str], *users: str, configured: bool = True) -> None:
+        """Start with the given Supabase users."""
+        self.users = set(users)
+        self.calls = calls
+        self.configured = configured
+        self.fail = False
+
+    def ensure_configured(self) -> None:
+        """Refuse when not configured, like a missing service_role key."""
+        if not self.configured:
+            raise AuthAdminUnavailableError("not configured")
+
+    def delete_user(self, user_id: str) -> bool:
+        """Delete the user, or fail when ``self.fail`` is set."""
+        self.calls.append("auth")
+        if self.fail:
+            raise AuthDeletionError("Supabase Auth answered 500")
+        if user_id not in self.users:
+            return False
+        self.users.discard(user_id)
+        return True

@@ -63,7 +63,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cardiolab", specifier = ">=0.3.0" },
+    { name = "cardiolab", specifier = ">=0.6.0" },
     { name = "fastapi", specifier = ">=0.111.0" },
     { name = "fitparse", marker = "extra == 'garmin'", specifier = ">=1.2" },
     { name = "psycopg2-binary", specifier = ">=2.9.0" },
@@ -85,16 +85,16 @@ dev = [
 
 [[package]]
 name = "cardiolab"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3c/5f/4d48fa9557270e85109e225a4e2c62a637f0a37ea668b01c5299a8f0fab1/cardiolab-0.5.0.tar.gz", hash = "sha256:06aa1453c93d7dce477b2414de41c14caa848233e994c42caf6db30f3d849f80", size = 1080150, upload-time = "2026-10-20T09:47:08.212Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/13/07/bad9ad91287a0731feed548e55d9897c1be702ddd080003576c4427cd01a/cardiolab-0.6.0.tar.gz", hash = "sha256:e89bd0920e13d346cb6b98cae3b50a6182e537799e83c3b231886cca0e821ed0", size = 1125286, upload-time = "2026-11-09T18:56:53.867Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d0/8d/0f3265d7268020a5d4434405b6c2a86ac10f4aa07decf258b4ff3437100d/cardiolab-0.5.0-py3-none-any.whl", hash = "sha256:016d452c1784454c5637999f48c6eed879e4b7a05700fc7af81423f90eb64859", size = 400489, upload-time = "2026-10-20T09:47:06.876Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/09/ce13973878ddc54e82460c861e47692662d68ab4a3fdc75ce04c26d1b035/cardiolab-0.6.0-py3-none-any.whl", hash = "sha256:198be30780f69748472a4d9bdc278fa6f00f91181e26a5d6484622ea27516ca4", size = 425271, upload-time = "2026-11-09T18:56:52.195Z" },
 ]
 
 [[package]]
@@ -326,11 +326,11 @@ wheels = [
 
 [[package]]
 name = "filelock"
-version = "4.2.6"
+version = "4.3.3"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/35/6c/730b340182f1fd74d4ef8d3f35431ce84f8f97b1a1f2afd145174b7bb047/filelock-4.2.6.tar.gz", hash = "sha256:ee7af8ede36dcaf12e1016d9f7c3a63ecd5497d46f85dab21b8c779b8f944e97", size = 661339, upload-time = "2026-10-31T15:10:16.889Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/40/b8/a74f3f881abc18a1c5a79db682eeaef2913703dc9c1b7abb39b880285f5b/filelock-4.3.3.tar.gz", hash = "sha256:91d2427a74e2a5e78a1c94fc348dc8803b5f3f64dc5d6e6bab10bad29278650f", size = 746439, upload-time = "2026-12-04T18:20:48.789Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b7/8d/3f849fcb79359259737bc2d8ddcaee6149ffb773239a260c9ff20179736f/filelock-4.2.6-py3-none-any.whl", hash = "sha256:fd7d4fca497bf3e3d0945a13261f8e684f2aef12ce7cf76aef26e13bf7388b88", size = 164378, upload-time = "2026-10-31T15:10:15.322Z" },
+    { url = "https://files.pythonhosted.org/packages/89/27/26e0ff3ad56081f0b33527ca308ff7ca75bbb6783013f63ba4f1f6cfa894/filelock-4.3.3-py3-none-any.whl", hash = "sha256:a03c1dac54ffe24bd0e8478b37aa19d8f89186a9ccc90e2acac88ad809deb3b3", size = 245561, upload-time = "2026-12-04T18:20:47.249Z" },
 ]
 
 [[package]]

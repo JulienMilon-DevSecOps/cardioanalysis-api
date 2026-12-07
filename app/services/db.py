@@ -23,6 +23,15 @@ def get_repository() -> HRVRepository:
     )
 
 
+def erase_health_data(user_id: str) -> dict[str, int]:
+    """Delete every cardiolab row of ``user_id``, in one transaction.
+
+    Returns the number of deleted rows per table (all 0 when nothing is left).
+    """
+    with get_repository() as repo:
+        return repo.delete_user_data(user_id)
+
+
 def get_connection():
     """Open a plain ``psycopg2`` connection from the app settings.
 

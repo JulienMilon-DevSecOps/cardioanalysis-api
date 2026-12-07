@@ -88,6 +88,10 @@ class OwnAccountError(Exception):
     """An administrator tried to change the status of their own account."""
 
 
+class LastAdminError(Exception):
+    """Deleting this account would leave no approved administrator."""
+
+
 class InvalidTransitionError(Exception):
     """The action does not apply to the current status of the account."""
 
@@ -379,6 +383,64 @@ class AccountRepository:
             self._conn.rollback()
             raise
         return account
+
+    def _approved_admins(self, cur, *, lock: bool) -> list[str]:
+        cur.execute(
+            sql.SQL("SELECT user_id FROM {} WHERE role = %s AND status = %s{}").format(
+                self._table, sql.SQL(" FOR UPDATE") if lock else sql.SQL("")
+            ),
+            (str(AccountRole.ADMIN), str(AccountStatus.APPROVED)),
+        )
+        return [str(row[0]) for row in cur.fetchall()]
+
+    def is_last_admin(self, user_id: str) -> bool:
+        """Tell whether ``user_id`` is the only approved administrator."""
+        with self._conn.cursor() as cur:
+            admins = self._approved_admins(cur, lock=False)
+        self._conn.commit()
+        return admins == [user_id]
+
+    def delete(self, user_id: str, *, actor_id: str, health_rows: int = 0) -> bool:
+        """Delete the account and journal it (``account.delete``), in one transaction.
+
+        The entry is written even when there was no account (a retry, or a
+        Supabase user without application account): it records the request.
+        It holds no personal data, only who asked and what was found.
+
+        Returns:
+            ``True`` if a row was deleted.
+
+        Raises:
+            LastAdminError: the account is the only approved administrator
+                (checked with the administrators locked, nothing is deleted).
+
+        """
+        try:
+            with self._conn.cursor() as cur:
+                if self._approved_admins(cur, lock=True) == [user_id]:
+                    raise LastAdminError(user_id)
+                cur.execute(
+                    sql.SQL("DELETE FROM {} WHERE user_id = %s").format(self._table),
+                    (user_id,),
+                )
+                deleted = cur.rowcount > 0
+                audit.insert_entry(
+                    cur,
+                    self._audit_table,
+                    actor_id=actor_id,
+                    action="account.delete",
+                    target=user_id,
+                    details={
+                        "by": "self" if actor_id == user_id else "admin",
+                        "account": deleted,
+                        "health_rows": health_rows,
+                    },
+                )
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
+        return deleted
 
     def update_display_name(self, user_id: str, display_name: str) -> Account | None:
         """Change the display name; return the account (``None`` if missing)."""
