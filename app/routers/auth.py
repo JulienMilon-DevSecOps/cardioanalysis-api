@@ -53,7 +53,6 @@ def _me_response(user: CurrentUser, account: Account) -> MeResponse:
     return MeResponse(
         id=user.id,
         email=user.email,
-        role=user.role,
         account=AccountResponse(
             status=account.status,
             role=account.role,
@@ -87,7 +86,7 @@ def update_current_user(
 ) -> MeResponse:
     """Change the display name (approved accounts).
 
-    Email and password are changed through Supabase Auth, not here.
+    Email and password are changed through Keycloak, not here.
     """
     updated = accounts.update_display_name(account.user_id, body.display_name)
     return _me_response(user, updated or account)

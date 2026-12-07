@@ -39,12 +39,11 @@ class MeResponse(BaseModel):
 
     id: str
     email: str | None = None
-    role: str
     account: AccountResponse
     profile: UserProfileResponse | None = None
 
 
 class UpdateMeRequest(BaseModel):
-    """Body of ``PATCH /v1/me``. Email and password are changed through Supabase Auth."""
+    """Body of ``PATCH /v1/me``. Email and password are changed through Keycloak."""
 
     display_name: DisplayName

@@ -1,1 +1,1 @@
-"""Authentication layer — Supabase JWT verification."""
+"""Authentication layer — Keycloak access token verification (RS256, JWKS)."""

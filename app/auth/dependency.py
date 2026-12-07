@@ -1,19 +1,85 @@
-"""FastAPI dependency verifying Supabase-issued JWTs.
+"""FastAPI dependency verifying Keycloak access tokens.
 
-Verification is purely cryptographic (HS256 signature check against
-``SUPABASE_JWT_SECRET``) — no network call to Supabase Auth on every request.
+Tokens are RS256-signed by the Keycloak realm. Verification is local: the
+realm's public keys are fetched once from its JWKS endpoint and cached, then
+every request is checked without calling Keycloak. An unknown key id (key
+rotation) triggers one refetch, rate-limited by ``PyJWKClient``.
+
+Checks: RS256 only (no HS256, no ``none``: no algorithm confusion), signature,
+``iss`` = the realm, ``aud`` = this API, ``typ`` = ``Bearer`` (access token,
+not an ID token), and ``exp``/``iat``/``sub`` present.
 """
 
 import jwt
 from fastapi import Header, HTTPException, status
 
 from app.auth.schemas import CurrentUser
-from app.config import SUPABASE_JWT_SECRET
+from app.config import KEYCLOAK_AUDIENCE, KEYCLOAK_ISSUER
 
-# GoTrue issues user access tokens with this fixed audience (GOTRUE_JWT_AUD).
-# The static anon/service_role API keys carry no "aud" claim at all, so this
-# also rejects them if used by mistake as a bearer token.
-_EXPECTED_AUDIENCE = "authenticated"
+_ALGORITHMS = ["RS256"]
+_REQUIRED_CLAIMS = ["exp", "iat", "sub", "iss", "aud"]
+# Tolerated clock skew between Keycloak and the API, in seconds
+_LEEWAY = 10
+# Timeout of a JWKS fetch, in seconds: a slow Keycloak must not hang requests
+_JWKS_TIMEOUT = 5
+
+_jwks_client: jwt.PyJWKClient | None = None
+
+
+def _unauthorized() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or expired token",
+    )
+
+
+def _auth_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="auth_unavailable",
+    )
+
+
+def _get_jwks_client() -> jwt.PyJWKClient:
+    """Return the JWKS client of the realm, created on first use."""
+    global _jwks_client  # noqa: PLW0603 — single shared cache of public keys
+    if _jwks_client is None:
+        if not KEYCLOAK_ISSUER:
+            raise _auth_unavailable()
+        _jwks_client = jwt.PyJWKClient(
+            f"{KEYCLOAK_ISSUER}/protocol/openid-connect/certs",
+            cache_keys=True,
+            timeout=_JWKS_TIMEOUT,
+        )
+    return _jwks_client
+
+
+def _decode(token: str) -> dict:
+    """Verify the token and return its claims.
+
+    Raises:
+        HTTPException: 401 if the token is invalid; 503 if the realm's keys
+            cannot be fetched.
+
+    """
+    try:
+        signing_key = _get_jwks_client().get_signing_key_from_jwt(token)
+        claims = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=_ALGORITHMS,
+            audience=KEYCLOAK_AUDIENCE,
+            issuer=KEYCLOAK_ISSUER,
+            leeway=_LEEWAY,
+            options={"require": _REQUIRED_CLAIMS},
+        )
+    except jwt.PyJWKClientConnectionError as exc:
+        raise _auth_unavailable() from exc
+    except jwt.PyJWTError as exc:
+        raise _unauthorized() from exc
+    if claims.get("typ") != "Bearer":
+        raise _unauthorized()
+    return claims
 
 
 async def get_current_user(
@@ -26,11 +92,12 @@ async def get_current_user(
             ``Bearer <token>``.
 
     Returns:
-        The user decoded from the token's claims.
+        The user decoded from the token's claims (``sub`` = Keycloak user id).
 
     Raises:
-        HTTPException: 401 if the header is missing, malformed, or the token
-            is invalid, expired, or not meant for this audience.
+        HTTPException: 401 if the header is missing or malformed, or the token
+            is invalid, expired, or not meant for this API; 503 if Keycloak's
+            public keys cannot be fetched (or Keycloak is not configured).
 
     """
     if authorization is None or not authorization.startswith("Bearer "):
@@ -38,23 +105,5 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing or malformed Authorization header",
         )
-    token = authorization.removeprefix("Bearer ").strip()
-
-    try:
-        claims = jwt.decode(
-            token,
-            SUPABASE_JWT_SECRET,
-            algorithms=["HS256"],
-            audience=_EXPECTED_AUDIENCE,
-        )
-    except jwt.PyJWTError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-        ) from exc
-
-    return CurrentUser(
-        id=claims["sub"],
-        email=claims.get("email"),
-        role=claims.get("role", "authenticated"),
-    )
+    claims = _decode(authorization.removeprefix("Bearer ").strip())
+    return CurrentUser(id=claims["sub"], email=claims.get("email"))

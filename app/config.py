@@ -11,8 +11,8 @@ from dotenv import load_dotenv
 
 # Fichier d'env à charger — toujours résolu depuis la racine du projet (pas le
 # répertoire courant du process, qui dépend d'où `uvicorn` est lancé).
-# Permet de faire tourner l'app en local tout en pointant sur un autre backend
-# Supabase (ex. celui du NAS) : `ENV_FILE=.env.nas uvicorn app.main:app --reload`.
+# Permet de faire tourner l'app en local tout en pointant sur un autre
+# environnement (ex. celui du NAS) : `ENV_FILE=.env.nas uvicorn app.main:app --reload`.
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _env_path = Path(os.getenv("ENV_FILE", ".env"))
 if not _env_path.is_absolute():
@@ -25,9 +25,14 @@ try:
 except PackageNotFoundError:
     APP_VERSION = "0.1.0"
 
-# Supabase Auth — vérification des JWT (voir app/auth/dependency.py).
+# Keycloak — vérification des jetons RS256 (voir app/auth/dependency.py).
+# Issuer = URL du realm, exactement comme dans le claim « iss » des jetons ;
+# les clés publiques sont lues sur {issuer}/protocol/openid-connect/certs.
+KEYCLOAK_ISSUER: str = os.getenv("KEYCLOAK_ISSUER", "").rstrip("/")
+KEYCLOAK_AUDIENCE: str = os.getenv("KEYCLOAK_AUDIENCE", "cardioanalysis-api")
+
+# Supabase Auth — suppression des comptes seulement, jusqu'à K3 (KeycloakAdmin).
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
-SUPABASE_JWT_SECRET: str = os.getenv("SUPABASE_JWT_SECRET", "")
 # Clé service_role : uniquement pour supprimer un utilisateur Supabase Auth
 # (app/services/account_deletion.py). Jamais journalisée ni renvoyée.
 SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")

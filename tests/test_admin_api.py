@@ -4,16 +4,13 @@ Accounts and journal live in in-memory fakes (``tests/fakes.py``) that use the
 real transition rules. User ids are random test UUIDs.
 """
 
-import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import jwt
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
 
-from app.auth import dependency as auth_dependency
 from app.dependencies import get_accounts, get_audit_log
 from app.main import app
 from app.routers import auth as auth_router
@@ -27,20 +24,13 @@ from app.services.accounts import (
     next_status,
 )
 from tests.fakes import FakeAccountRepository, FakeAuditRepository, make_account
-
-_TEST_SECRET = "unit-test-secret-not-a-real-key-32chars+"  # noqa: S105
+from tests.tokens import auth_headers
 
 S = AccountStatus
 
 
 def _headers(sub: str) -> dict[str, str]:
-    payload = {
-        "sub": sub,
-        "aud": "authenticated",
-        "role": "authenticated",
-        "exp": int(time.time()) + 3600,
-    }
-    return {"Authorization": f"Bearer {jwt.encode(payload, _TEST_SECRET, 'HS256')}"}
+    return auth_headers(sub)
 
 
 class TestTransitionRules:
@@ -109,11 +99,6 @@ def store(journal: FakeAuditRepository):
     yield fake
     app.dependency_overrides.pop(get_accounts, None)
     app.dependency_overrides.pop(get_audit_log, None)
-
-
-@pytest.fixture(autouse=True)
-def _secret(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(auth_dependency, "SUPABASE_JWT_SECRET", _TEST_SECRET)
 
 
 def _add(

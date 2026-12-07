@@ -7,16 +7,13 @@ order of the steps can be checked.
 
 import io
 import logging
-import time
 import urllib.error
 import uuid
 
-import jwt
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
 
-from app.auth import dependency as auth_dependency
 from app.dependencies import (
     get_accounts,
     get_audit_log,
@@ -40,21 +37,15 @@ from tests.fakes import (
     FakeHealthData,
     make_account,
 )
+from tests.tokens import auth_headers
 
-_TEST_SECRET = "unit-test-secret-not-a-real-key-32chars+"  # noqa: S105
 _KEY = "service-role-key-must-never-leak"
 
 S = AccountStatus
 
 
 def _headers(sub: str) -> dict[str, str]:
-    payload = {
-        "sub": sub,
-        "aud": "authenticated",
-        "role": "authenticated",
-        "exp": int(time.time()) + 3600,
-    }
-    return {"Authorization": f"Bearer {jwt.encode(payload, _TEST_SECRET, 'HS256')}"}
+    return auth_headers(sub)
 
 
 class World:
@@ -116,11 +107,6 @@ def world():
     yield w
     for dep in (get_accounts, get_audit_log, get_auth_admin, get_health_eraser):
         app.dependency_overrides.pop(dep, None)
-
-
-@pytest.fixture(autouse=True)
-def _secret(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(auth_dependency, "SUPABASE_JWT_SECRET", _TEST_SECRET)
 
 
 class TestDeletionService:

@@ -16,7 +16,7 @@ Built with **FastAPI** and **Python 3.13**. Designed as a thin routing and valid
 ## Requirements
 
 - Python 3.13+
-- A Supabase instance (Auth + PostgreSQL), self-hosted or not — see [`example/auth/`](example/auth/)
+- A Keycloak realm (accounts, login, RS256 access tokens) and a PostgreSQL database
 - cardiolab >= 0.3.0
 
 ## Installation
@@ -51,18 +51,18 @@ cp .env.example .env
 | `DB_USER` | Database user | `user` |
 | `DB_PASSWORD` | Database password | — |
 | `DB_SCHEMA` | Application schema: API tables and migration tracking (see [Database migrations](#database-migrations)). Default: `cardioanalysis` | `cardioanalysis` |
-| `SUPABASE_URL` | URL of the Supabase API gateway | `http://localhost:8000` |
-| `SUPABASE_JWT_SECRET` | `JWT_SECRET` of the Supabase stack, used to verify access tokens (HS256) | — |
-| `SUPABASE_SERVICE_ROLE_KEY` | `SERVICE_ROLE_KEY` of the Supabase stack. Only used to delete Supabase Auth users ([account deletion](#account-deletion)); never logged nor returned. Empty → the deletion routes answer `503` | — |
-| `DB_HOST_TEST`, `DB_PORT_TEST`, `DB_NAME_TEST`, `DB_USER_TEST`, `DB_PASSWORD_TEST` | Test database for integration tests (see [Development](#development)) | `localhost`, `5432`… |
+| `KEYCLOAK_ISSUER` | URL of the Keycloak realm, exactly as in the tokens' `iss` claim. The public keys are read from `{issuer}/protocol/openid-connect/certs`. Empty → protected routes answer `503` | `https://auth.example.com/realms/cardioanalysis` |
+| `KEYCLOAK_AUDIENCE` | Audience the access tokens must carry. Default: `cardioanalysis-api` | `cardioanalysis-api` |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Transitional: only used to delete the identity provider's user ([account deletion](#account-deletion)) until it moves to Keycloak's admin API; the key is never logged nor returned. Empty → the deletion routes answer `503` | — |
+| `DB_HOST_TEST`, `DB_PORT_TEST`, `DB_NAME_TEST`, `DB_USER_TEST`, `DB_PASSWORD_TEST`, `DB_SCHEMA_TEST` | Test database for integration tests (see [Development](#development)) | `localhost`, `5432`… |
 | `ENV_FILE` | Alternative env file to load instead of `.env` | `.env.nas` |
-| `SUPABASE_DIR`, `SUPABASE_ENV_FILE` | Local Supabase stack started by `tests/conftest.py` for integration tests (folder relative to the project root, env file relative to that folder). Defaults: `../cardioanalysis-supabase-local-nas`, `local/.env` | `local/auth`, `.env` (stack from `example/auth`) |
+| `IDENTITY_DIR`, `IDENTITY_ENV_FILE` | Local Postgres + Keycloak stack started by `tests/conftest.py` (folder relative to the project root, env file relative to that folder). Defaults: `../cardioanalysis-supabase-local-nas/identity`, `.env` | — |
 
-> With a self-hosted Supabase, the port exposed on the host is the Supavisor pooler's: the user must be in the `<role>.<POOLER_TENANT_ID>` format.
+### Authentication (Keycloak)
 
-### Self-hosted Supabase (authentication and database)
+Accounts, login, password policy, brute-force protection and e-mail verification are handled by a Keycloak realm. The API never sees a password: it only verifies the **RS256 access tokens** issued by the realm. Verification is local: the realm's public keys are fetched once from its JWKS endpoint and cached, then refreshed automatically when Keycloak rotates its keys. Checked on every request: algorithm (RS256 only), signature, issuer, audience, token type (access token, not ID or refresh token) and expiry.
 
-The API verifies JWTs issued by Supabase Auth and stores its data in Supabase's PostgreSQL. A ready-to-deploy self-hosted Supabase stack (Docker Compose, no secrets included) is provided in [`example/auth/`](example/auth/). Its guide, [`example/auth/README.md`](example/auth/README.md) (in French), covers key generation, start modes (full, minimal without Studio, pgAdmin), user creation, connecting this API, running the stack only for tests or permanently, and server security.
+The API's data lives in a standard PostgreSQL database (schema `cardioanalysis`, shared with cardiolab).
 
 The application version (`/health`, OpenAPI docs) is not configured: it comes from `version` in `pyproject.toml`.
 
@@ -73,8 +73,6 @@ uvicorn app.main:app --reload
 ```
 
 The API will be available at `http://localhost:8000` — interactive documentation at `http://localhost:8000/docs`.
-If the local Supabase gateway already uses port 8000, add `--port 8080`.
-
 To point at another backend (e.g. the NAS): `ENV_FILE=.env.nas uvicorn app.main:app --reload`.
 
 ### With Docker
@@ -108,7 +106,7 @@ With Docker: `docker run --rm --env-file .env.docker cardioanalysis-api python -
 
 ### Accounts and first administrator
 
-Each Supabase Auth user needs an application account (table `accounts`, migration `A001`): it holds the beta status (`pending`, `approved`, `rejected`, `suspended`), the role (`user`, `admin`) and the display name. No API route can grant the admin role: the first administrator of an environment is created with a command, by someone who already has access to the database (same `DB_*` settings as the API):
+Each Keycloak user needs an application account (table `accounts`, migration `A001`): it holds the beta status (`pending`, `approved`, `rejected`, `suspended`), the role (`user`, `admin`) and the display name. No API route can grant the admin role: the first administrator of an environment is created with a command, by someone who already has access to the database (same `DB_*` settings as the API):
 
 ```bash
 uv run python -m app.accounts create <user_id> --display-name <name> --status approved --role admin
@@ -116,7 +114,7 @@ uv run python -m app.accounts set-role <user_id> admin|user
 uv run python -m app.accounts list [--status pending]
 ```
 
-`<user_id>` is the Supabase Auth user id (`auth.users.id`). `create` defaults to a `pending` user account. `create` and `set-role` are recorded in the administration journal (no actor, source `cli`). Status changes go through the [administration API](#administration).
+`<user_id>` is the Keycloak user id (the `sub` claim of the access token). `create` defaults to a `pending` user account. `create` and `set-role` are recorded in the administration journal (no actor, source `cli`). Status changes go through the [administration API](#administration).
 
 
 ## Project structure
@@ -129,7 +127,7 @@ cardioanalysis-api/
 │   ├── migrate.py           # Command line: python -m app.migrate
 │   ├── accounts.py          # Command line: python -m app.accounts (first admin)
 │   ├── migrations/          # SQL migrations of the API's tables (A<nnn>__*.sql)
-│   ├── auth/                # Supabase JWT verification (get_current_user dependency)
+│   ├── auth/                # Keycloak token verification, RS256 via JWKS (get_current_user)
 │   ├── dependencies.py      # get_account, require_status, require_admin (JWT + accounts)
 │   ├── routers/             # HTTP endpoints — no business logic
 │   │   ├── health.py        # GET /health
@@ -144,7 +142,7 @@ cardioanalysis-api/
 │       ├── account_deletion.py  # Erasure: cardiolab data, account, Supabase Auth user
 │       └── migrations.py    # Migration discovery and runner
 ├── tests/                   # Unit tests + integration tests (marker "integration")
-├── example/auth/            # Self-hosted Supabase stack to deploy (see its README)
+├── example/auth/            # Former self-hosted Supabase stack (removed once the move to Keycloak is complete)
 ├── Dockerfile               # Production image (multi-stage, non-root)
 ├── .dockerignore
 ├── .gitlab-ci.yml           # Centralised pipeline (component python-fastapi)
@@ -160,14 +158,14 @@ Planned modules are listed in the [Roadmap](#roadmap).
 | Method | Endpoint                     | Account status | Description |
 |--------|------------------------------|----------------|-------------|
 | GET    | `/health`                    | — (public)     | Service health check and version |
-| GET    | `/v1/me`                     | any            | User, account (`status`, `role`, `display_name`, `onboarding_completed`) and HRV profile. Rejected and suspended accounts get their status only (`profile: null`) |
-| PATCH  | `/v1/me`                     | approved       | Change the display name (`{"display_name": "..."}`, 1–50 characters). Email and password are changed through Supabase Auth |
+| GET    | `/v1/me`                     | any            | User (`id` = Keycloak user id, `email`), account (`status`, `role`, `display_name`, `onboarding_completed`) and HRV profile. Rejected and suspended accounts get their status only (`profile: null`) |
+| PATCH  | `/v1/me`                     | approved       | Change the display name (`{"display_name": "..."}`, 1–50 characters). Email and password are changed through Keycloak |
 | POST   | `/v1/me/onboarding/complete` | approved       | Record that the welcome screens were seen (all devices) → `204` |
 | DELETE | `/v1/me`                     | any (a valid token is enough) | Delete the account, all its data and the login (see [Account deletion](#account-deletion)) → `204` |
 
 Business routes are versioned under `/v1`; `/health` stays at the root (Docker healthcheck, monitoring).
 
-Protected routes expect `Authorization: Bearer <access token>`, the token being issued by Supabase Auth (`/auth/v1/token`). The user is always identified by the token, never by an id in the path or query (only `/v1/admin/...` routes take an account id). The account status is read from the database on every request, so a suspension applies immediately.
+Protected routes expect `Authorization: Bearer <access token>`, the token being an access token issued by the Keycloak realm for the audience `cardioanalysis-api`. The user is always identified by the token, never by an id in the path or query (only `/v1/admin/...` routes take an account id). The account status is read from the database on every request, so a suspension applies immediately.
 
 | Situation | Code | `detail.code` |
 |---|---|---|
@@ -236,7 +234,13 @@ uv lock --upgrade-package <package> && uv sync   # upgrade one dependency
 
 The CI installs with `uv sync --frozen`: it fails if `uv.lock` is out of date with `pyproject.toml` (run `uv lock` and commit both files).
 
-Integration tests (marker `integration`) run when `DB_HOST_TEST` is set. Locally, `tests/conftest.py` starts the minimal Supabase stack (`db`, `supavisor`) if needed, from `SUPABASE_DIR` (see [`example/auth/README.md`](example/auth/README.md), section 8). In GitLab CI, a disposable `postgres` service is used instead (`PYTEST_DATABASE: "postgres"` in `.gitlab-ci.yml`).
+Integration tests (marker `integration`) run when `DB_HOST_TEST` is set. Locally, `tests/conftest.py` starts the Postgres of the local stack (`IDENTITY_DIR`) if needed, and stops it at the end if it started it. In GitLab CI, a disposable `postgres` service is used instead (`PYTEST_DATABASE: "postgres"` in `.gitlab-ci.yml`).
+
+Unit tests never need Keycloak: tokens are signed with a throwaway RSA key and checked against a fake JWKS (`tests/tokens.py`). End-to-end tests against the real Keycloak (marker `keycloak`: real access, ID and refresh tokens of a throwaway user) are deselected by default and run with:
+
+```bash
+uv run pytest -m keycloak   # starts Postgres + Keycloak if needed, stops what it started
+```
 
 
 ## Roadmap

@@ -5,7 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] - 2026-11-03
+## [Unreleased]
+
+Content of milestone **V-0.3.0** (in progress).
+
+### Changed — Authentication moves from Supabase Auth to Keycloak (K2)
+
+* **`app/auth/`**: `get_current_user()` now verifies **RS256 access tokens issued by a
+  Keycloak realm**. The realm's public keys are fetched from its JWKS endpoint and cached
+  (`PyJWKClient`); an unknown key id triggers one rate-limited refetch (key rotation).
+  Checked on every request: algorithm (RS256 only, which rules out HS256/`none` algorithm
+  confusion), signature, `iss` (the realm), `aud` (`cardioanalysis-api`), `typ` = `Bearer`
+  (ID and refresh tokens are refused), and the presence of `exp`, `iat`, `sub`.
+  Keycloak unreachable or not configured → **503 `auth_unavailable`** (instead of 401).
+* **Configuration**: `KEYCLOAK_ISSUER` and `KEYCLOAK_AUDIENCE` replace `SUPABASE_JWT_SECRET`
+  (removed). `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` remain only for account deletion,
+  until it moves to Keycloak's admin API.
+* **`GET /v1/me`**: the top-level `role` field (always `authenticated`, copied from the
+  Supabase token) is removed; the role is `account.role`, read from the database.
+* **Dependency**: `pyjwt[crypto]` (adds `cryptography`, needed for RS256).
+
+### Changed — Tests
+
+* **`tests/tokens.py`**: throwaway RSA key pair, fake JWKS client and Keycloak-shaped token
+  factory; installed for every test by `tests/conftest.py`, so unit tests never need Keycloak.
+* New unit tests: token signed by another key, unknown key id, HS256 token keyed with the
+  public key, unsigned token (`alg: none`), wrong issuer or audience, missing required
+  claims, ID/refresh token types, JWKS unreachable (503), issuer not configured (503).
+* **`tests/test_keycloak_integration.py`** (marker `keycloak`, deselected by default,
+  `pytest -m keycloak`): real access, ID and refresh tokens of a throwaway Keycloak user.
+* **`tests/conftest.py`**: starts the Postgres of the local `identity/` stack (instead of
+  Supabase's `db` + `supavisor`), and Keycloak too for `-m keycloak`; stops only what it
+  started. `IDENTITY_DIR` / `IDENTITY_ENV_FILE` replace `SUPABASE_DIR` / `SUPABASE_ENV_FILE`.
+
+## [0.2.0] - 2026-11-03
 
 Content of milestone **V-0.2.0**: authentication with a self-hosted Supabase.
 
