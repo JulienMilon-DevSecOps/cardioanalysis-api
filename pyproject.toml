@@ -34,7 +34,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "python-dotenv>=1.0.0",
     "psycopg2-binary>=2.9.0",
-    "PyJWT>=2.8.0",
+    "pyjwt[crypto]>=2.10",
 ]
 
 [project.optional-dependencies]
@@ -86,9 +86,11 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
-addopts = ["-ra", "--strict-markers", "--tb=short"]
+# Tests « keycloak » exclus par défaut (Keycloak ≈ 600 Mo de RAM) : `pytest -m keycloak`
+addopts = ["-ra", "--strict-markers", "--tb=short", "-m", "not keycloak"]
 markers = [
     "integration: tests nécessitant une base PostgreSQL",
+    "keycloak: tests de bout en bout avec le vrai Keycloak (identity/), lancés par `pytest -m keycloak`",
     "unit: tests unitaires purs",
 ]
 
