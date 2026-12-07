@@ -7,13 +7,22 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.auth.dependency import get_current_user
 from app.auth.schemas import CurrentUser
-from app.dependencies import get_account, get_accounts, require_status
+from app.dependencies import (
+    get_account,
+    get_accounts,
+    get_auth_admin,
+    get_health_eraser,
+    require_status,
+    valid_user_id,
+)
+from app.routers.erasure import erase
 from app.schemas.auth import (
     AccountResponse,
     MeResponse,
     UpdateMeRequest,
     UserProfileResponse,
 )
+from app.services.account_deletion import AuthAdmin
 from app.services.accounts import Account, AccountRepository, AccountStatus
 from app.services.db import get_repository
 
@@ -91,3 +100,25 @@ def complete_onboarding(
 ) -> None:
     """Record that the welcome screens were seen, for every device of the user."""
     accounts.complete_onboarding(account.user_id)
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_current_user(
+    user_id: Annotated[str, Depends(valid_user_id)],
+    accounts: Annotated[AccountRepository, Depends(get_accounts)],
+    auth_admin: Annotated[AuthAdmin, Depends(get_auth_admin)],
+    erase_health_data: Annotated[object, Depends(get_health_eraser)],
+) -> None:
+    """Delete the account, all its data and the login (right to erasure).
+
+    Allowed whatever the status, and even without an account row (a retry
+    after a failed Supabase Auth step, or a signup without account): a valid
+    token is enough. Calling it again is safe.
+    """
+    erase(
+        user_id,
+        actor_id=user_id,
+        accounts=accounts,
+        auth_admin=auth_admin,
+        erase_health_data=erase_health_data,
+    )

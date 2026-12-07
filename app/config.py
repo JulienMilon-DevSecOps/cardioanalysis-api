@@ -28,6 +28,9 @@ except PackageNotFoundError:
 # Supabase Auth — vérification des JWT (voir app/auth/dependency.py).
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
 SUPABASE_JWT_SECRET: str = os.getenv("SUPABASE_JWT_SECRET", "")
+# Clé service_role : uniquement pour supprimer un utilisateur Supabase Auth
+# (app/services/account_deletion.py). Jamais journalisée ni renvoyée.
+SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 
 # PostgreSQL — connexion applicative (voir app/services/db.py).
 DB_HOST: str = os.getenv("DB_HOST", "")

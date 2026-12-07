@@ -10,7 +10,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.dependencies import get_accounts, get_audit_log, require_admin
+from app.dependencies import (
+    get_accounts,
+    get_audit_log,
+    get_auth_admin,
+    get_health_eraser,
+    require_admin,
+)
+from app.routers.erasure import erase
 from app.schemas.admin import (
     AccountStatusValue,
     AdminAccountPage,
@@ -22,6 +29,7 @@ from app.schemas.admin import (
     BulkActionResponse,
     BulkActionResult,
 )
+from app.services.account_deletion import AuthAdmin
 from app.services.accounts import (
     Account,
     AccountAction,
@@ -162,6 +170,40 @@ def reactivate_account(
     return _detail(
         _change_status(accounts, str(user_id), AccountAction.REACTIVATE, admin)
     )
+
+
+@router.delete("/accounts/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(
+    user_id: UUID,
+    admin: Admin,
+    accounts: Accounts,
+    auth_admin: Annotated[AuthAdmin, Depends(get_auth_admin)],
+    erase_health_data: Annotated[object, Depends(get_health_eraser)],
+) -> None:
+    """Delete an account, all its data and its login (right to erasure).
+
+    Also deletes a Supabase user without account, and finishes an erasure
+    whose Supabase Auth step had failed. 404 only when nothing at all was
+    found; 409 ``own_account``: use ``DELETE /v1/me``.
+    """
+    target = str(user_id)
+    if target == admin.user_id:
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "own_account",
+            "Administrators delete their own account with DELETE /v1/me",
+        )
+    report = erase(
+        target,
+        actor_id=admin.user_id,
+        accounts=accounts,
+        auth_admin=auth_admin,
+        erase_health_data=erase_health_data,
+    )
+    if not report.found:
+        raise _error(
+            status.HTTP_404_NOT_FOUND, "account_not_found", "No account for this user"
+        )
 
 
 @router.post("/accounts/bulk")
