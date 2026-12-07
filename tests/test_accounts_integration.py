@@ -21,6 +21,7 @@ from app.services.accounts import (
     AccountRole,
     AccountStatus,
     InvalidTransitionError,
+    LastAdminError,
     OwnAccountError,
 )
 from app.services.audit import AuditRepository
@@ -363,3 +364,66 @@ def test_search_wildcards_are_literal(repo: AccountRepository) -> None:
 
     assert repo.search(q="%") == ([], 0)
     assert repo.search(q="_") == ([], 0)
+
+
+def test_delete_removes_the_row_and_journals_together(
+    repo: AccountRepository, journal: AuditRepository
+) -> None:
+    """The row goes and the account.delete entry is written, in one commit."""
+    admin, user = str(uuid.uuid4()), str(uuid.uuid4())
+    repo.create(admin, "Admin", status=AccountStatus.APPROVED, role=AccountRole.ADMIN)
+    repo.create(user, "User")
+
+    assert repo.delete(user, actor_id=admin, health_rows=7) is True
+
+    assert repo.get(user) is None
+    assert repo.get(admin) is not None
+    (entry,), _ = journal.list_entries(action="account.delete")
+    assert (entry.actor_id, entry.target) == (admin, user)
+    assert entry.details == {"by": "admin", "account": True, "health_rows": 7}
+
+
+def test_delete_without_account_is_journaled(
+    repo: AccountRepository, journal: AuditRepository
+) -> None:
+    """A retry, or a Supabase user without account: False, still journaled."""
+    user = str(uuid.uuid4())
+
+    assert repo.delete(user, actor_id=user) is False
+
+    (entry,), _ = journal.list_entries(action="account.delete")
+    assert entry.details == {"by": "self", "account": False, "health_rows": 0}
+
+
+def test_last_admin_cannot_be_deleted(
+    repo: AccountRepository, journal: AuditRepository
+) -> None:
+    """The only approved administrator stays, and nothing is journaled."""
+    admin = str(uuid.uuid4())
+    repo.create(admin, "Admin", status=AccountStatus.APPROVED, role=AccountRole.ADMIN)
+    repo.create(
+        str(uuid.uuid4()),
+        "Suspended",
+        status=AccountStatus.SUSPENDED,
+        role=AccountRole.ADMIN,
+    )
+
+    assert repo.is_last_admin(admin) is True
+    with pytest.raises(LastAdminError):
+        repo.delete(admin, actor_id=admin)
+
+    assert repo.get(admin) is not None
+    assert journal.list_entries(action="account.delete") == ([], 0)
+
+
+def test_admin_can_go_when_another_remains(repo: AccountRepository) -> None:
+    """With two approved administrators, either one can be deleted."""
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    for user in (first, second):
+        repo.create(
+            user, "Admin", status=AccountStatus.APPROVED, role=AccountRole.ADMIN
+        )
+
+    assert repo.is_last_admin(first) is False
+    assert repo.delete(first, actor_id=first) is True
+    assert repo.is_last_admin(second) is True
