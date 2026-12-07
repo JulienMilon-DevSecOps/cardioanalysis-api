@@ -11,7 +11,7 @@ Usage::
     python -m app.accounts set-role <user_id> admin
     python -m app.accounts list [--status pending]
 
-``<user_id>`` is the Supabase Auth user id (``auth.users.id``). ``create`` and
+``<user_id>`` is the Keycloak user id (``sub`` claim of the token). ``create`` and
 ``set-role`` are recorded in the administration journal (no actor, source
 ``cli``). Status changes go through the administration API, not this command.
 """
@@ -45,7 +45,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
 
     create = commands.add_parser("create", help="create the account of a user")
-    create.add_argument("user_id", type=_user_id, help="Supabase Auth user id")
+    create.add_argument("user_id", type=_user_id, help="Keycloak user id")
     create.add_argument("--display-name", required=True, help="first name or nickname")
     create.add_argument(
         "--status",
@@ -57,7 +57,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
 
     set_role = commands.add_parser("set-role", help="make a user admin, or not")
-    set_role.add_argument("user_id", type=_user_id, help="Supabase Auth user id")
+    set_role.add_argument("user_id", type=_user_id, help="Keycloak user id")
     set_role.add_argument("role", choices=[r.value for r in AccountRole])
 
     listing = commands.add_parser("list", help="list the accounts (no health data)")

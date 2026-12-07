@@ -4,37 +4,27 @@ Accounts live in an in-memory fake (``tests/fakes.py``); the HRV profile
 lookup is stubbed. User ids are random test UUIDs.
 """
 
-import time
 import uuid
 from typing import Annotated
 
-import jwt
 import psycopg2
 import pytest
 from fastapi import Depends, FastAPI, status
 from fastapi.testclient import TestClient
 
 from app import dependencies
-from app.auth import dependency as auth_dependency
 from app.dependencies import get_accounts, require_status
 from app.main import app
 from app.routers import auth as auth_router
 from app.services.accounts import Account, AccountStatus
 from tests.fakes import FakeAccountRepository, make_account
+from tests.tokens import auth_headers
 
-_TEST_SECRET = "unit-test-secret-not-a-real-key-32chars+"  # noqa: S105
 _PROFILE = {"primary_protocol": "resting"}
 
 
 def _headers(sub: str) -> dict[str, str]:
-    payload = {
-        "sub": sub,
-        "aud": "authenticated",
-        "role": "authenticated",
-        "email": "user@example.com",
-        "exp": int(time.time()) + 3600,
-    }
-    return {"Authorization": f"Bearer {jwt.encode(payload, _TEST_SECRET, 'HS256')}"}
+    return auth_headers(sub, email="user@example.com")
 
 
 class _ProfileRepository:
@@ -50,8 +40,7 @@ class _ProfileRepository:
 
 @pytest.fixture(autouse=True)
 def _setup(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Use a fixed JWT secret and give every user an HRV profile."""
-    monkeypatch.setattr(auth_dependency, "SUPABASE_JWT_SECRET", _TEST_SECRET)
+    """Give every user an HRV profile."""
     monkeypatch.setattr(auth_router, "get_repository", _ProfileRepository)
 
 

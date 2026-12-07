@@ -1,4 +1,4 @@
-"""Application accounts: one row of ``accounts`` per Supabase Auth user.
+"""Application accounts: one row of ``accounts`` per Keycloak user.
 
 The account carries what the JWT does not: the beta status (pending, approved,
 rejected, suspended), the role (user, admin) and the display name. It is read
