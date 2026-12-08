@@ -3,8 +3,13 @@
 Every route depends on ``require_admin``. Status changes are checked and
 journaled by the account service; this router only maps its errors to HTTP:
 404 ``account_not_found``, 409 ``invalid_transition`` / ``own_account``.
+
+Suspending or rejecting also ends the user's Keycloak sessions. If Keycloak
+fails, the status change is kept (the API checks the status on every request)
+and the response says ``sessions_revoked: false``; the failure is logged.
 """
 
+import logging
 from typing import Annotated
 from uuid import UUID
 
@@ -29,7 +34,6 @@ from app.schemas.admin import (
     BulkActionResponse,
     BulkActionResult,
 )
-from app.services.account_deletion import AuthAdmin
 from app.services.accounts import (
     Account,
     AccountAction,
@@ -40,11 +44,22 @@ from app.services.accounts import (
     OwnAccountError,
 )
 from app.services.audit import AuditRepository
+from app.services.keycloak_admin import (
+    AuthAdmin,
+    AuthAdminError,
+    AuthAdminUnavailableError,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 Admin = Annotated[Account, Depends(require_admin)]
 Accounts = Annotated[AccountRepository, Depends(get_accounts)]
+IdentityAdmin = Annotated[AuthAdmin, Depends(get_auth_admin)]
+
+# Actions after which the user's Keycloak sessions are ended
+_REVOKING_ACTIONS = {AccountAction.SUSPEND, AccountAction.REJECT}
 Limit = Annotated[int, Query(ge=1, le=200)]
 Offset = Annotated[int, Query(ge=0)]
 
@@ -87,7 +102,7 @@ def list_accounts(
     """List accounts, oldest first, filtered by status and search.
 
     ``q`` searches the display name and the start of the user id (emails are
-    not searchable: the API cannot read Supabase Auth's users).
+    not searchable: they are not copied from Keycloak into the accounts).
     """
     items, total = accounts.search(
         status=AccountStatus(account_status) if account_status else None,
@@ -138,6 +153,31 @@ def _change_status(
         ) from exc
 
 
+def _revoke_sessions(auth_admin: AuthAdmin, user_id: str) -> bool:
+    """End the user's Keycloak sessions; ``False`` (logged) if Keycloak failed."""
+    try:
+        auth_admin.logout(user_id)
+    except (AuthAdminUnavailableError, AuthAdminError) as exc:
+        # No user id in the log (same rule as the erasure); the admin sees
+        # sessions_revoked: false in the response
+        logger.error("Keycloak sessions not ended: %s", exc)
+        return False
+    return True
+
+
+def _change_status_and_revoke(
+    accounts: AccountRepository,
+    auth_admin: AuthAdmin,
+    user_id: str,
+    action: AccountAction,
+    admin: Account,
+) -> AdminAccountResponse:
+    """Change the status, then end the sessions (the status change is kept)."""
+    account = _change_status(accounts, user_id, action, admin)
+    revoked = _revoke_sessions(auth_admin, user_id)
+    return _detail(account).model_copy(update={"sessions_revoked": revoked})
+
+
 @router.post("/accounts/{user_id}/approve")
 def approve_account(
     user_id: UUID, admin: Admin, accounts: Accounts
@@ -148,18 +188,25 @@ def approve_account(
 
 @router.post("/accounts/{user_id}/reject")
 def reject_account(
-    user_id: UUID, admin: Admin, accounts: Accounts
+    user_id: UUID, admin: Admin, accounts: Accounts, auth_admin: IdentityAdmin
 ) -> AdminAccountResponse:
-    """Reject a pending account."""
-    return _detail(_change_status(accounts, str(user_id), AccountAction.REJECT, admin))
+    """Reject a pending account and end its Keycloak sessions."""
+    return _change_status_and_revoke(
+        accounts, auth_admin, str(user_id), AccountAction.REJECT, admin
+    )
 
 
 @router.post("/accounts/{user_id}/suspend")
 def suspend_account(
-    user_id: UUID, admin: Admin, accounts: Accounts
+    user_id: UUID, admin: Admin, accounts: Accounts, auth_admin: IdentityAdmin
 ) -> AdminAccountResponse:
-    """Suspend an approved account: its access is cut at the next request."""
-    return _detail(_change_status(accounts, str(user_id), AccountAction.SUSPEND, admin))
+    """Suspend an approved account: its access is cut at the next request.
+
+    Its Keycloak sessions are ended too, so it cannot silently renew its token.
+    """
+    return _change_status_and_revoke(
+        accounts, auth_admin, str(user_id), AccountAction.SUSPEND, admin
+    )
 
 
 @router.post("/accounts/{user_id}/reactivate")
@@ -177,13 +224,13 @@ def delete_account(
     user_id: UUID,
     admin: Admin,
     accounts: Accounts,
-    auth_admin: Annotated[AuthAdmin, Depends(get_auth_admin)],
+    auth_admin: IdentityAdmin,
     erase_health_data: Annotated[object, Depends(get_health_eraser)],
 ) -> None:
     """Delete an account, all its data and its login (right to erasure).
 
-    Also deletes a Supabase user without account, and finishes an erasure
-    whose Supabase Auth step had failed. 404 only when nothing at all was
+    Also deletes a Keycloak user without account, and finishes an erasure
+    whose Keycloak step had failed. 404 only when nothing at all was
     found; 409 ``own_account``: use ``DELETE /v1/me``.
     """
     target = str(user_id)
@@ -208,7 +255,7 @@ def delete_account(
 
 @router.post("/accounts/bulk")
 def bulk_action(
-    body: BulkActionRequest, admin: Admin, accounts: Accounts
+    body: BulkActionRequest, admin: Admin, accounts: Accounts, auth_admin: IdentityAdmin
 ) -> BulkActionResponse:
     """Apply one action to several accounts, each one independently.
 
@@ -238,8 +285,18 @@ def bulk_action(
                 )
             )
         else:
+            revoked = (
+                _revoke_sessions(auth_admin, user_id)
+                if action in _REVOKING_ACTIONS
+                else None
+            )
             results.append(
-                BulkActionResult(user_id=user_id, ok=True, status=account.status)
+                BulkActionResult(
+                    user_id=user_id,
+                    ok=True,
+                    status=account.status,
+                    sessions_revoked=revoked,
+                )
             )
     return BulkActionResponse(results=results)
 

@@ -3,9 +3,9 @@
 Maps the errors of the erasure service to HTTP:
 
 - 409 ``last_admin``: the only approved administrator, nothing deleted;
-- 502 ``auth_deletion_failed``: data deleted, Supabase Auth user not yet,
+- 502 ``auth_deletion_failed``: data deleted, Keycloak user not yet,
   call again to finish;
-- 503 ``auth_admin_unavailable``: service_role key missing, nothing deleted;
+- 503 ``auth_admin_unavailable``: Keycloak admin API not configured, nothing deleted;
 - 503 database unavailable.
 """
 
@@ -16,8 +16,8 @@ from fastapi import HTTPException, status
 
 from app.services.account_deletion import (
     AuthAdmin,
+    AuthAdminError,
     AuthAdminUnavailableError,
-    AuthDeletionError,
     DeletionReport,
     LastAdminError,
     delete_account,
@@ -60,7 +60,7 @@ def erase(
             "last_admin",
             "The last administrator cannot be deleted",
         ) from exc
-    except AuthDeletionError as exc:
+    except AuthAdminError as exc:
         raise _error(
             status.HTTP_502_BAD_GATEWAY,
             "auth_deletion_failed",
