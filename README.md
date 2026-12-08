@@ -53,7 +53,7 @@ cp .env.example .env
 | `DB_SCHEMA` | Application schema: API tables and migration tracking (see [Database migrations](#database-migrations)). Default: `cardioanalysis` | `cardioanalysis` |
 | `KEYCLOAK_ISSUER` | URL of the Keycloak realm, exactly as in the tokens' `iss` claim. The public keys are read from `{issuer}/protocol/openid-connect/certs`. Empty → protected routes answer `503` | `https://auth.example.com/realms/cardioanalysis` |
 | `KEYCLOAK_AUDIENCE` | Audience the access tokens must carry. Default: `cardioanalysis-api` | `cardioanalysis-api` |
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Transitional: only used to delete the identity provider's user ([account deletion](#account-deletion)) until it moves to Keycloak's admin API; the key is never logged nor returned. Empty → the deletion routes answer `503` | — |
+| `KEYCLOAK_ADMIN_CLIENT_ID`, `KEYCLOAK_ADMIN_CLIENT_SECRET` | Service-account client of the API (`client_credentials`, `manage-users` role only), used for the [first call](#accounts-and-first-administrator), [account deletion](#account-deletion) and ending sessions on suspension. The secret is never logged nor returned. Empty secret → these operations answer `503 auth_admin_unavailable`. Default client id: `cardioanalysis-admin` | `cardioanalysis-admin`, — |
 | `DB_HOST_TEST`, `DB_PORT_TEST`, `DB_NAME_TEST`, `DB_USER_TEST`, `DB_PASSWORD_TEST`, `DB_SCHEMA_TEST` | Test database for integration tests (see [Development](#development)) | `localhost`, `5432`… |
 | `ENV_FILE` | Alternative env file to load instead of `.env` | `.env.nas` |
 | `IDENTITY_DIR`, `IDENTITY_ENV_FILE` | Local Postgres + Keycloak stack started by `tests/conftest.py` (folder relative to the project root, env file relative to that folder). Defaults: `../cardioanalysis-supabase-local-nas/identity`, `.env` | — |
@@ -106,7 +106,18 @@ With Docker: `docker run --rm --env-file .env.docker cardioanalysis-api python -
 
 ### Accounts and first administrator
 
-Each Keycloak user needs an application account (table `accounts`, migration `A001`): it holds the beta status (`pending`, `approved`, `rejected`, `suspended`), the role (`user`, `admin`) and the display name. No API route can grant the admin role: the first administrator of an environment is created with a command, by someone who already has access to the database (same `DB_*` settings as the API):
+Each Keycloak user needs an application account (table `accounts`, migration `A001`): it holds the beta status (`pending`, `approved`, `rejected`, `suspended`), the role (`user`, `admin`) and the display name.
+
+**First call**: the account is created the first time a user calls a protected route. The API then asks Keycloak once, through its service account, whether the user still exists, is enabled and has verified their email:
+
+* yes → a `pending` user account is created, named after the Keycloak first name (`given_name`, whitespace normalised, 50 characters at most; `Utilisateur` if empty), and recorded in the journal (`account.create`, source `first_login`, actor = the user). Two simultaneous first calls create a single account;
+* user deleted or disabled → `403 account_missing`, nothing is created (a token issued before a deletion cannot bring the account back);
+* email not verified → `403 email_not_verified`;
+* Keycloak's admin API unreachable or not configured → `503 auth_admin_unavailable`.
+
+The email is never copied into the database. Later calls only read the `accounts` row: Keycloak is not called again.
+
+No API route can grant the admin role: the first administrator of an environment is created with a command, by someone who already has access to the database (same `DB_*` settings as the API):
 
 ```bash
 uv run python -m app.accounts create <user_id> --display-name <name> --status approved --role admin
@@ -128,7 +139,7 @@ cardioanalysis-api/
 │   ├── accounts.py          # Command line: python -m app.accounts (first admin)
 │   ├── migrations/          # SQL migrations of the API's tables (A<nnn>__*.sql)
 │   ├── auth/                # Keycloak token verification, RS256 via JWKS (get_current_user)
-│   ├── dependencies.py      # get_account, require_status, require_admin (JWT + accounts)
+│   ├── dependencies.py      # get_account (+ first call), require_status, require_admin
 │   ├── routers/             # HTTP endpoints — no business logic
 │   │   ├── health.py        # GET /health
 │   │   ├── auth.py          # /v1/me (read, update, onboarding, delete)
@@ -139,7 +150,9 @@ cardioanalysis-api/
 │       ├── db.py            # PostgreSQL access, get_repository(), get_connection()
 │       ├── accounts.py      # accounts table, status transitions (AccountRepository)
 │       ├── audit.py         # audit_log table (administration journal)
-│       ├── account_deletion.py  # Erasure: cardiolab data, account, Supabase Auth user
+│       ├── first_login.py   # Account created at the first call (checked with Keycloak)
+│       ├── keycloak_admin.py # Keycloak admin API client (service account)
+│       ├── account_deletion.py  # Erasure: cardiolab data, account, Keycloak user
 │       └── migrations.py    # Migration discovery and runner
 ├── tests/                   # Unit tests + integration tests (marker "integration")
 ├── example/auth/            # Former self-hosted Supabase stack (removed once the move to Keycloak is complete)
@@ -170,15 +183,16 @@ Protected routes expect `Authorization: Bearer <access token>`, the token being 
 | Situation | Code | `detail.code` |
 |---|---|---|
 | Missing, invalid or expired token | 401 | — |
-| No account for this user | 403 | `account_missing` |
+| No account, and the Keycloak user is deleted or disabled | 403 | `account_missing` |
+| First call with an unverified email | 403 | `email_not_verified` |
 | Account status not allowed on this route | 403 | `account_pending`, `account_rejected`, `account_suspended` |
 | Not an administrator (`/v1/admin`) | 403 | `admin_only` |
 | Account not found (`/v1/admin`) | 404 | `account_not_found` |
 | Status change not allowed, or on one's own account (`/v1/admin`) | 409 | `invalid_transition` (+ `current_status`), `own_account` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Invalid body or parameter | 422 | — |
-| Data deleted but not the Supabase Auth user: call again | 502 | `auth_deletion_failed` |
-| Account deletion not configured (`SUPABASE_SERVICE_ROLE_KEY`) | 503 | `auth_admin_unavailable` |
+| Data deleted but not the Keycloak user: call again | 502 | `auth_deletion_failed` |
+| Keycloak's admin API unreachable or not configured (`KEYCLOAK_ADMIN_CLIENT_SECRET`) | 503 | `auth_admin_unavailable` |
 | Database unreachable | 503 | — |
 
 403, 404, 409, 502 and `auth_admin_unavailable` responses are `{"detail": {"code": "...", "message": "..."}}`: the front branches on `detail.code`.
@@ -189,9 +203,9 @@ Reserved to **approved** accounts whose `accounts.role` is `admin` (never read f
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET    | `/v1/admin/accounts?status=&q=&limit=&offset=` | Accounts, oldest first. `q` searches the display name and the start of the user id (emails are not searchable: the API cannot read Supabase Auth's users). `limit` 1–200 (default 50) |
+| GET    | `/v1/admin/accounts?status=&q=&limit=&offset=` | Accounts, oldest first. `q` searches the display name and the start of the user id (emails are not searchable: they stay in Keycloak). `limit` 1–200 (default 50) |
 | GET    | `/v1/admin/accounts/{user_id}` | One account, with who changed its status last |
-| POST   | `/v1/admin/accounts/{user_id}/approve` · `/reject` · `/suspend` · `/reactivate` | Status change, recorded in the journal in the same transaction |
+| POST   | `/v1/admin/accounts/{user_id}/approve` · `/reject` · `/suspend` · `/reactivate` | Status change, recorded in the journal in the same transaction. `/reject` and `/suspend` also end the user's Keycloak sessions (`sessions_revoked`) |
 | POST   | `/v1/admin/accounts/bulk` | `{"ids": [...], "action": "approve"}` (1–100 ids): each account processed independently, one result per id (`ok`, `status`, `code`) |
 | DELETE | `/v1/admin/accounts/{user_id}` | Delete an account, its data and its login → `204`; `404` only if nothing at all exists for this id; own account → `409 own_account` (use `DELETE /v1/me`) |
 | GET    | `/v1/admin/audit?action=&limit=&offset=` | Administration journal, newest first |
@@ -204,15 +218,17 @@ pending ──approve──► approved ──suspend──► suspended
    └──reject──► rejected  └──────reactivate─────┘
 ```
 
+**Ending sessions**: on `reject` and `suspend` (single or bulk), the API also logs the user out of Keycloak, so their refresh tokens stop working and they cannot get new access tokens. The response carries `sessions_revoked`: `true` if Keycloak confirmed, `false` if the call failed. The status change is kept either way: the account is blocked by the API from the next request (the status is read on every call), only the already-issued access token (5 minutes at most) and refresh token stay cryptographically valid. An administrator who sees `false` can suspend again later. `sessions_revoked` is `null` for the other actions.
+
 ### Account deletion
 
 Right to erasure (GDPR art. 17): `DELETE /v1/me` (the user) and `DELETE /v1/admin/accounts/{user_id}` (an administrator) delete, in this order:
 
 1. all the user's cardiolab data (measurements, sessions, HRV profile), in one transaction (`HRVRepository.delete_user_data`, cardiolab ≥ 0.6.0);
 2. the `accounts` row, with an `account.delete` journal entry in the same transaction (`by`: `self` or `admin`, whether an account existed, number of health rows deleted; no name, no email);
-3. the Supabase Auth user, through the GoTrue admin API (`SUPABASE_SERVICE_ROLE_KEY`).
+3. the Keycloak user, through the admin API (service account `KEYCLOAK_ADMIN_CLIENT_*`): their login and sessions disappear.
 
-Each step does nothing when its data is already gone, so the call is safe to repeat. If step 3 fails, the route answers `502 auth_deletion_failed`: the data is already deleted and calling again finishes the job (the user's token is still valid, `DELETE /v1/me` only needs a valid token, not an account). The only approved administrator cannot be deleted (`409 last_admin`). A token issued before the deletion stays cryptographically valid until it expires, but every other route answers `403 account_missing`.
+Each step does nothing when its data is already gone, so the call is safe to repeat. If step 3 fails, the route answers `502 auth_deletion_failed`: the data is already deleted and calling again finishes the job (the user's token is still valid, `DELETE /v1/me` only needs a valid token, not an account). The only approved administrator cannot be deleted (`409 last_admin`). A token issued before the deletion stays cryptographically valid until it expires (5 minutes at most), but every other route answers `403 account_missing`: Keycloak no longer knows the user, so the first-call check refuses to recreate the account.
 
 Planned endpoints are listed in the [Roadmap](#roadmap).
 

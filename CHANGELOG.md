@@ -19,11 +19,37 @@ Content of milestone **V-0.3.0** (in progress).
   (ID and refresh tokens are refused), and the presence of `exp`, `iat`, `sub`.
   Keycloak unreachable or not configured → **503 `auth_unavailable`** (instead of 401).
 * **Configuration**: `KEYCLOAK_ISSUER` and `KEYCLOAK_AUDIENCE` replace `SUPABASE_JWT_SECRET`
-  (removed). `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` remain only for account deletion,
-  until it moves to Keycloak's admin API.
+  (removed).
 * **`GET /v1/me`**: the top-level `role` field (always `authenticated`, copied from the
   Supabase token) is removed; the role is `account.role`, read from the database.
 * **Dependency**: `pyjwt[crypto]` (adds `cryptography`, needed for RS256).
+
+### Added — Account at the first call and Keycloak administration (K3)
+
+* **First call** (`app/services/first_login.py`, `get_account`): a user without an account
+  is checked once with Keycloak's admin API (exists, enabled, email verified), then gets a
+  `pending` account named after their Keycloak first name (`Utilisateur` by default),
+  recorded in the journal (`account.create`, source `first_login`). `INSERT … ON CONFLICT
+  DO NOTHING`: two simultaneous first calls create one account. The email is not copied.
+  User deleted or disabled → `403 account_missing` (an old token cannot recreate a deleted
+  account); email not verified → **`403 email_not_verified`**; admin API unreachable →
+  `503 auth_admin_unavailable`.
+* **`app/services/keycloak_admin.py`**: Keycloak admin API client (`get_user`,
+  `delete_user`, `logout`) authenticated as the service account `cardioanalysis-admin`
+  (`client_credentials`, `manage-users` only). Its token is cached until 30 s before expiry
+  and renewed once on a 401; the secret is never logged.
+* **Suspension and rejection end the Keycloak sessions**: `POST …/suspend`, `…/reject` and
+  the bulk route log the user out of Keycloak. New field **`sessions_revoked`** (`true` /
+  `false`, `null` for other actions); the status change is kept if the logout fails.
+
+### Changed — Account deletion uses Keycloak (K3)
+
+* Step 3 of the erasure now deletes the **Keycloak user** instead of the Supabase Auth user
+  (GoTrue client removed). Same errors: `502 auth_deletion_failed` (call again),
+  `503 auth_admin_unavailable`.
+* **Configuration**: `KEYCLOAK_ADMIN_CLIENT_ID` (default `cardioanalysis-admin`) and
+  `KEYCLOAK_ADMIN_CLIENT_SECRET` replace `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`
+  (removed): the API no longer depends on Supabase.
 
 ### Changed — Tests
 
@@ -33,7 +59,13 @@ Content of milestone **V-0.3.0** (in progress).
   public key, unsigned token (`alg: none`), wrong issuer or audience, missing required
   claims, ID/refresh token types, JWKS unreachable (503), issuer not configured (503).
 * **`tests/test_keycloak_integration.py`** (marker `keycloak`, deselected by default,
-  `pytest -m keycloak`): real access, ID and refresh tokens of a throwaway Keycloak user.
+  `pytest -m keycloak`): real access, ID and refresh tokens of a throwaway Keycloak user;
+  with the real admin API, first call (pending account), `DELETE /v1/me` (user gone from
+  Keycloak, login refused, old token gets `account_missing`) and suspension (refresh token
+  refused).
+* K3 unit tests: `tests/test_keycloak_admin.py` (requests, token cache, errors, secret never
+  logged), `tests/test_first_login.py`, session revocation in `tests/test_admin_api.py`,
+  first call and race between two connections in `tests/test_accounts_integration.py`.
 * **`tests/conftest.py`**: starts the Postgres of the local `identity/` stack (instead of
   Supabase's `db` + `supavisor`), and Keycloak too for `-m keycloak`; stops only what it
   started. `IDENTITY_DIR` / `IDENTITY_ENV_FILE` replace `SUPABASE_DIR` / `SUPABASE_ENV_FILE`.
