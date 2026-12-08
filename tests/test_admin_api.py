@@ -23,7 +23,12 @@ from app.services.accounts import (
     escape_like,
     next_status,
 )
-from tests.fakes import FakeAccountRepository, FakeAuditRepository, make_account
+from tests.fakes import (
+    FakeAccountRepository,
+    FakeAuditRepository,
+    FakeAuthAdmin,
+    make_account,
+)
 from tests.tokens import auth_headers
 
 S = AccountStatus
@@ -447,6 +452,133 @@ class TestBulkAction:
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+
+class TestSessionRevocation:
+    """Suspend and reject end the Keycloak sessions; a failure keeps the status."""
+
+    @pytest.mark.parametrize(
+        ("action", "current"), [("suspend", S.APPROVED), ("reject", S.PENDING)]
+    )
+    def test_sessions_are_ended(
+        self,
+        client: TestClient,
+        store: FakeAccountRepository,
+        identity_admin: FakeAuthAdmin,
+        admin: str,
+        action: str,
+        current: AccountStatus,
+    ) -> None:
+        """The user's sessions are ended and the response says so."""
+        user = _add(store, current)
+        response = client.post(
+            f"/v1/admin/accounts/{user}/{action}", headers=_headers(admin)
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["sessions_revoked"] is True
+        assert identity_admin.logged_out == [user]
+
+    @pytest.mark.parametrize("problem", ["down", "not_configured"])
+    def test_keycloak_failure_keeps_the_suspension(
+        self,
+        client: TestClient,
+        store: FakeAccountRepository,
+        identity_admin: FakeAuthAdmin,
+        admin: str,
+        problem: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Keycloak fails: suspended anyway, sessions_revoked false, logged without id."""
+        user = _add(store, S.APPROVED)
+        if problem == "down":
+            identity_admin.fail = True
+        else:
+            identity_admin.configured = False
+
+        response = client.post(
+            f"/v1/admin/accounts/{user}/suspend", headers=_headers(admin)
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["status"] == "suspended"
+        assert response.json()["sessions_revoked"] is False
+        assert store.get(user).status == S.SUSPENDED
+        assert "Keycloak sessions not ended" in caplog.text
+        assert user not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("action", "current"), [("approve", S.PENDING), ("reactivate", S.SUSPENDED)]
+    )
+    def test_other_actions_do_not_touch_sessions(
+        self,
+        client: TestClient,
+        store: FakeAccountRepository,
+        identity_admin: FakeAuthAdmin,
+        admin: str,
+        action: str,
+        current: AccountStatus,
+    ) -> None:
+        """Approve and reactivate: no logout, sessions_revoked null."""
+        user = _add(store, current)
+        response = client.post(
+            f"/v1/admin/accounts/{user}/{action}", headers=_headers(admin)
+        )
+        assert response.json()["sessions_revoked"] is None
+        assert identity_admin.logged_out == []
+
+    def test_refused_transition_does_not_touch_sessions(
+        self,
+        client: TestClient,
+        store: FakeAccountRepository,
+        identity_admin: FakeAuthAdmin,
+        admin: str,
+    ) -> None:
+        """A suspension refused (409) ends no session."""
+        user = _add(store, S.PENDING)
+        response = client.post(
+            f"/v1/admin/accounts/{user}/suspend", headers=_headers(admin)
+        )
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert identity_admin.logged_out == []
+
+    def test_bulk_suspend(
+        self,
+        client: TestClient,
+        store: FakeAccountRepository,
+        identity_admin: FakeAuthAdmin,
+        admin: str,
+    ) -> None:
+        """Bulk: sessions ended for each suspended account only."""
+        approved = _add(store, S.APPROVED)
+        pending = _add(store, S.PENDING)
+        response = client.post(
+            "/v1/admin/accounts/bulk",
+            headers=_headers(admin),
+            json={"ids": [approved, pending], "action": "suspend"},
+        )
+        results = response.json()["results"]
+        assert [(r["ok"], r["sessions_revoked"]) for r in results] == [
+            (True, True),
+            (False, None),
+        ]
+        assert identity_admin.logged_out == [approved]
+
+    def test_bulk_approve_does_not_touch_sessions(
+        self,
+        client: TestClient,
+        store: FakeAccountRepository,
+        identity_admin: FakeAuthAdmin,
+        admin: str,
+    ) -> None:
+        """Bulk approve: sessions_revoked null, no logout."""
+        pending = _add(store, S.PENDING)
+        response = client.post(
+            "/v1/admin/accounts/bulk",
+            headers=_headers(admin),
+            json={"ids": [pending], "action": "approve"},
+        )
+        assert response.json()["results"][0]["sessions_revoked"] is None
+        assert identity_admin.logged_out == []
 
 
 class TestAuditJournal:

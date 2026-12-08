@@ -4,7 +4,9 @@
 account read from the database. Order of the chain::
 
     get_current_user  → JWT → CurrentUser             (401)
-    get_account       → + row of accounts             (403 account_missing)
+    get_account       → + row of accounts, created at the first call after
+                        asking Keycloak  (403 account_missing / email_not_verified,
+                                          503 auth_admin_unavailable)
     require_status()  → + allowed statuses            (403 account_<status>)
     require_admin     → + approved and role admin     (403 account_<status>, admin_only)
 
@@ -23,7 +25,6 @@ from fastapi import Depends, HTTPException, status
 
 from app.auth.dependency import get_current_user
 from app.auth.schemas import CurrentUser
-from app.services.account_deletion import AuthAdmin, GoTrueAdmin
 from app.services.accounts import (
     Account,
     AccountRepository,
@@ -32,6 +33,13 @@ from app.services.accounts import (
 )
 from app.services.audit import AuditRepository
 from app.services.db import erase_health_data, get_connection
+from app.services.first_login import IdentityRefusedError, account_on_first_login
+from app.services.keycloak_admin import (
+    AuthAdmin,
+    AuthAdminError,
+    AuthAdminUnavailableError,
+    shared_keycloak_admin,
+)
 
 _STATUS_MESSAGES = {
     AccountStatus.PENDING: "Your account is waiting for approval",
@@ -80,8 +88,8 @@ def get_audit_log(conn: Annotated[object, Depends(get_db)]) -> AuditRepository:
 
 
 def get_auth_admin() -> AuthAdmin:
-    """Provide the Supabase Auth admin client (service_role key)."""
-    return GoTrueAdmin()
+    """Provide the Keycloak admin client (one per process: shared token cache)."""
+    return shared_keycloak_admin()
 
 
 def get_health_eraser() -> Callable[[str], dict[str, int]]:
@@ -103,27 +111,54 @@ def valid_user_id(user: Annotated[CurrentUser, Depends(get_current_user)]) -> st
     return user.id
 
 
+_REFUSAL_MESSAGES = {
+    "account_missing": "No account exists for this user",
+    "email_not_verified": "Verify your email address first",
+}
+
+
 def get_account(
     user: Annotated[CurrentUser, Depends(get_current_user)],
     accounts: Annotated[AccountRepository, Depends(get_accounts)],
+    auth_admin: Annotated[AuthAdmin, Depends(get_auth_admin)],
 ) -> Account:
     """Return the account of the authenticated user, whatever its status.
 
-    Also records the user's activity (``last_seen_at``, at most once a minute).
+    At the user's first call, the ``pending`` account is created, once
+    Keycloak has confirmed that the user exists, is enabled and has verified
+    its email (``app/services/first_login.py``). Later calls do not ask
+    Keycloak. Also records the user's activity (``last_seen_at``, at most once
+    a minute).
 
     Raises:
-        HTTPException: 403 ``account_missing`` if the user has no account
-            (or the token subject is not a user id).
+        HTTPException: 403 ``account_missing`` (subject not a user id, or user
+            unknown or disabled in Keycloak: e.g. a token still valid after
+            ``DELETE /v1/me``), 403 ``email_not_verified``, 503
+            ``auth_admin_unavailable`` if Keycloak cannot be asked.
 
     """
     try:
         uuid.UUID(user.id)
     except ValueError:
-        account = None
-    else:
-        account = accounts.get(user.id)
+        raise forbidden(
+            "account_missing", _REFUSAL_MESSAGES["account_missing"]
+        ) from None
+    account = accounts.get(user.id)
     if account is None:
-        raise forbidden("account_missing", "No account exists for this user")
+        try:
+            account = account_on_first_login(
+                user.id, accounts=accounts, auth_admin=auth_admin
+            )
+        except IdentityRefusedError as exc:
+            raise forbidden(exc.code, _REFUSAL_MESSAGES[exc.code]) from exc
+        except (AuthAdminUnavailableError, AuthAdminError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "code": "auth_admin_unavailable",
+                    "message": "Account creation is not available right now",
+                },
+            ) from exc
     accounts.touch_last_seen(user.id)
     return account
 

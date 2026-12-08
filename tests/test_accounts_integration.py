@@ -12,6 +12,7 @@ import uuid
 
 import psycopg2
 import pytest
+from psycopg2 import sql
 
 from app.services.accounts import (
     AccountAction,
@@ -298,6 +299,65 @@ def test_full_cycle(repo: AccountRepository, journal: AuditRepository) -> None:
     assert [e.action for e in only_suspend] == ["account.suspend"]
 
 
+def test_first_login_creates_a_pending_account_once(
+    repo: AccountRepository, journal: AuditRepository
+) -> None:
+    """ON CONFLICT DO NOTHING: second call returns the same account, one entry."""
+    user = str(uuid.uuid4())
+
+    first = repo.create_on_first_login(user, "Nana")
+    second = repo.create_on_first_login(user, "Autre nom")
+
+    assert second == first
+    assert first.status is AccountStatus.PENDING
+    assert first.role is AccountRole.USER
+    assert first.display_name == "Nana"
+    assert first.status_changed_at is None
+    entries, total = journal.list_entries()
+    assert total == 1
+    assert (entries[0].action, entries[0].actor_id, entries[0].target) == (
+        "account.create",
+        user,
+        user,
+    )
+    assert entries[0].details == {
+        "source": "first_login",
+        "status": "pending",
+        "role": "user",
+    }
+
+
+def test_first_login_race_between_two_connections(conn) -> None:
+    """Two connections creating at once: one row, one journal entry."""
+    other = _connect()
+    try:
+        with other.cursor() as cur:
+            cur.execute(f'SET search_path TO "{_SCHEMA}"')
+        other.commit()
+        repo_a = AccountRepository(
+            conn, schema=_SCHEMA, table=_TABLE, audit_table=_AUDIT
+        )
+        repo_b = AccountRepository(
+            other, schema=_SCHEMA, table=_TABLE, audit_table=_AUDIT
+        )
+        user = str(uuid.uuid4())
+
+        a = repo_a.create_on_first_login(user, "A")
+        b = repo_b.create_on_first_login(user, "B")
+
+        assert a == b
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("SELECT count(*) FROM {}").format(
+                    sql.Identifier(_SCHEMA, _AUDIT)
+                )
+            )
+            assert cur.fetchone()[0] == 1
+        conn.commit()
+    finally:
+        other.close()
+
+
 def test_cli_writes_are_journaled(
     repo: AccountRepository, journal: AuditRepository
 ) -> None:
@@ -386,7 +446,7 @@ def test_delete_removes_the_row_and_journals_together(
 def test_delete_without_account_is_journaled(
     repo: AccountRepository, journal: AuditRepository
 ) -> None:
-    """A retry, or a Supabase user without account: False, still journaled."""
+    """A retry, or a Keycloak user without account: False, still journaled."""
     user = str(uuid.uuid4())
 
     assert repo.delete(user, actor_id=user) is False

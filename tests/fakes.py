@@ -3,10 +3,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from app.services.account_deletion import (
-    AuthAdminUnavailableError,
-    AuthDeletionError,
-)
 from app.services.accounts import (
     Account,
     AccountAction,
@@ -18,6 +14,11 @@ from app.services.accounts import (
     next_status,
 )
 from app.services.audit import AuditEntry
+from app.services.keycloak_admin import (
+    AuthAdminError,
+    AuthAdminUnavailableError,
+    IdentityUser,
+)
 
 
 def make_account(
@@ -136,6 +137,15 @@ class FakeAccountRepository:
         self.audit_sources.append(audit_source)
         return account
 
+    def create_on_first_login(self, user_id: str, display_name: str) -> Account:
+        """Create the pending account once; return the existing one otherwise."""
+        if user_id not in self.accounts:
+            self.accounts[user_id] = make_account(
+                user_id, status=AccountStatus.PENDING, display_name=display_name
+            )
+            self.audit_sources.append("first_login")
+        return self.accounts[user_id]
+
     def _update(self, user_id: str, **changes) -> Account | None:
         if user_id not in self.accounts:
             return None
@@ -231,26 +241,59 @@ class FakeHealthData:
 
 
 class FakeAuthAdmin:
-    """Stands in for the GoTrue admin API: a set of user ids."""
+    """Stands in for Keycloak's admin API: users kept in a dict.
 
-    def __init__(self, calls: list[str], *users: str, configured: bool = True) -> None:
-        """Start with the given Supabase users."""
-        self.users = set(users)
-        self.calls = calls
+    ``fail`` makes every call raise ``AuthAdminError`` (Keycloak down);
+    ``configured=False`` behaves like a missing client secret.
+    """
+
+    def __init__(
+        self, calls: list[str] | None = None, *users: str, configured: bool = True
+    ) -> None:
+        """Start with the given users, enabled and with a verified email."""
+        self.users = {
+            u: IdentityUser(u, enabled=True, email_verified=True) for u in users
+        }
+        self.calls = calls if calls is not None else []
         self.configured = configured
         self.fail = False
+        self.logged_out: list[str] = []
+        self.lookups: list[str] = []
+
+    def add(
+        self,
+        user_id: str,
+        *,
+        enabled: bool = True,
+        email_verified: bool = True,
+        first_name: str | None = "Test",
+    ) -> None:
+        """Add a Keycloak user."""
+        self.users[user_id] = IdentityUser(user_id, enabled, email_verified, first_name)
 
     def ensure_configured(self) -> None:
-        """Refuse when not configured, like a missing service_role key."""
+        """Refuse when not configured, like a missing client secret."""
         if not self.configured:
             raise AuthAdminUnavailableError("not configured")
+
+    def _check(self) -> None:
+        self.ensure_configured()
+        if self.fail:
+            raise AuthAdminError("Keycloak answered 500")
+
+    def get_user(self, user_id: str) -> IdentityUser | None:
+        """Return the user, or ``None``."""
+        self.lookups.append(user_id)
+        self._check()
+        return self.users.get(user_id)
 
     def delete_user(self, user_id: str) -> bool:
         """Delete the user, or fail when ``self.fail`` is set."""
         self.calls.append("auth")
-        if self.fail:
-            raise AuthDeletionError("Supabase Auth answered 500")
-        if user_id not in self.users:
-            return False
-        self.users.discard(user_id)
-        return True
+        self._check()
+        return self.users.pop(user_id, None) is not None
+
+    def logout(self, user_id: str) -> None:
+        """Record that the user's sessions were ended."""
+        self._check()
+        self.logged_out.append(user_id)

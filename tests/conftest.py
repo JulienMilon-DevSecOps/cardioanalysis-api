@@ -12,8 +12,10 @@ from dotenv import dotenv_values, load_dotenv
 from fastapi.testclient import TestClient
 
 from app.auth import dependency as auth_dependency
+from app.dependencies import get_auth_admin
 from app.main import app
 from tests import tokens
+from tests.fakes import FakeAuthAdmin
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -43,6 +45,23 @@ def _test_signing_keys(
     monkeypatch.setattr(auth_dependency, "KEYCLOAK_ISSUER", tokens.ISSUER)
     monkeypatch.setattr(auth_dependency, "KEYCLOAK_AUDIENCE", tokens.AUDIENCE)
     monkeypatch.setattr(auth_dependency, "_jwks_client", tokens.FakeJWKSClient())
+
+
+@pytest.fixture(autouse=True)
+def identity_admin(request: pytest.FixtureRequest) -> Iterator[FakeAuthAdmin | None]:
+    """Replace Keycloak's admin API by an empty in-memory fake, for every test.
+
+    No unit test ever calls the real Keycloak. A test adds the users it needs
+    (``identity_admin.add(user_id)``) or installs its own fake. Tests marked
+    ``keycloak`` keep the real client.
+    """
+    if request.node.get_closest_marker("keycloak"):
+        yield None
+        return
+    fake = FakeAuthAdmin()
+    app.dependency_overrides[get_auth_admin] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_auth_admin, None)
 
 
 # ── Local stack identity/ (Postgres + Keycloak), started on demand ─────────────

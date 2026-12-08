@@ -31,11 +31,13 @@ except PackageNotFoundError:
 KEYCLOAK_ISSUER: str = os.getenv("KEYCLOAK_ISSUER", "").rstrip("/")
 KEYCLOAK_AUDIENCE: str = os.getenv("KEYCLOAK_AUDIENCE", "cardioanalysis-api")
 
-# Supabase Auth — suppression des comptes seulement, jusqu'à K3 (KeycloakAdmin).
-SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
-# Clé service_role : uniquement pour supprimer un utilisateur Supabase Auth
-# (app/services/account_deletion.py). Jamais journalisée ni renvoyée.
-SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+# Keycloak — API d'administration (app/services/keycloak_admin.py) : compte de
+# service du client ci-dessous, limité au droit manage-users (lire, supprimer,
+# déconnecter un utilisateur). Le secret n'est jamais journalisé ni renvoyé.
+KEYCLOAK_ADMIN_CLIENT_ID: str = os.getenv(
+    "KEYCLOAK_ADMIN_CLIENT_ID", "cardioanalysis-admin"
+)
+KEYCLOAK_ADMIN_CLIENT_SECRET: str = os.getenv("KEYCLOAK_ADMIN_CLIENT_SECRET", "")
 
 # PostgreSQL — connexion applicative (voir app/services/db.py).
 DB_HOST: str = os.getenv("DB_HOST", "")

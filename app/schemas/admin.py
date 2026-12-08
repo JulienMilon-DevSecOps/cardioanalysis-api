@@ -31,6 +31,10 @@ class AdminAccountResponse(AdminAccountRecord):
 
     status_changed_by: str | None = None
     onboarding_completed: bool
+    # Suspend and reject only: whether the user's Keycloak sessions were ended.
+    # false = status changed anyway (it is checked on every request), but the
+    # sessions are still open in Keycloak; null for the other actions.
+    sessions_revoked: bool | None = None
 
 
 class AdminAccountPage(BaseModel):
@@ -60,6 +64,8 @@ class BulkActionResult(BaseModel):
     ok: bool
     status: AccountStatusValue | None = None
     code: str | None = None
+    # Successful suspend or reject only, as in ``AdminAccountResponse``
+    sessions_revoked: bool | None = None
 
 
 class BulkActionResponse(BaseModel):

@@ -65,7 +65,7 @@ class TestGetAccount:
     def test_user_without_account_gets_account_missing(
         self, client: TestClient, accounts: FakeAccountRepository
     ) -> None:
-        """A valid token for a user with no account → 403 account_missing."""
+        """No account and unknown to Keycloak (e.g. deleted) → 403 account_missing."""
         response = client.get("/v1/me", headers=_headers(str(uuid.uuid4())))
 
         assert response.status_code == status.HTTP_403_FORBIDDEN

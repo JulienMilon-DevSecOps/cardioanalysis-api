@@ -111,7 +111,7 @@ def delete_current_user(
     """Delete the account, all its data and the login (right to erasure).
 
     Allowed whatever the status, and even without an account row (a retry
-    after a failed Supabase Auth step, or a signup without account): a valid
+    after a failed Keycloak step, or a Keycloak user without account): a valid
     token is enough. Calling it again is safe.
     """
     erase(

@@ -287,6 +287,45 @@ class AccountRepository:
             raise
         return account
 
+    def create_on_first_login(self, user_id: str, display_name: str) -> Account:
+        """Create the ``pending`` account of a user calling the API for the first time.
+
+        Idempotent: when two first calls race, only one row and one
+        ``account.create`` entry (actor = the user, source ``first_login``)
+        are written; both callers get the same account.
+        """
+        insert = sql.SQL(
+            "INSERT INTO {} (user_id, display_name) VALUES (%s, %s)"
+            " ON CONFLICT (user_id) DO NOTHING RETURNING {}"
+        ).format(self._table, self._columns)
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute(insert, (user_id, display_name))
+                row = cur.fetchone()
+                if row is not None:
+                    audit.insert_entry(
+                        cur,
+                        self._audit_table,
+                        actor_id=user_id,
+                        action="account.create",
+                        target=user_id,
+                        details={
+                            "source": "first_login",
+                            "status": str(AccountStatus.PENDING),
+                            "role": str(AccountRole.USER),
+                        },
+                    )
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
+        if row is not None:
+            return _to_account(row)
+        account = self.get(user_id)
+        if account is None:  # pragma: no cover — deleted between the two queries
+            raise AccountNotFoundError(user_id)
+        return account
+
     def set_role(
         self, user_id: str, role: AccountRole, *, audit_source: str | None = None
     ) -> Account | None:
@@ -404,7 +443,7 @@ class AccountRepository:
         """Delete the account and journal it (``account.delete``), in one transaction.
 
         The entry is written even when there was no account (a retry, or a
-        Supabase user without application account): it records the request.
+        Keycloak user without application account): it records the request.
         It holds no personal data, only who asked and what was found.
 
         Returns:

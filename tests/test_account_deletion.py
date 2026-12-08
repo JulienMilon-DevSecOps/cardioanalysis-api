@@ -1,13 +1,10 @@
-"""Unit tests of the erasure: service, GoTrue client, DELETE /v1/me and admin.
+"""Unit tests of the erasure: service, DELETE /v1/me and admin.
 
-No database and no Supabase: accounts, cardiolab data and Supabase Auth are
+No database and no Keycloak: accounts, cardiolab data and Keycloak users are
 in-memory fakes (``tests/fakes.py``) sharing one ``calls`` list, so that the
 order of the steps can be checked.
 """
 
-import io
-import logging
-import urllib.error
 import uuid
 
 import pytest
@@ -21,11 +18,9 @@ from app.dependencies import (
     get_health_eraser,
 )
 from app.main import app
-from app.services import account_deletion
 from app.services.account_deletion import (
+    AuthAdminError,
     AuthAdminUnavailableError,
-    AuthDeletionError,
-    GoTrueAdmin,
     LastAdminError,
     delete_account,
 )
@@ -39,8 +34,6 @@ from tests.fakes import (
 )
 from tests.tokens import auth_headers
 
-_KEY = "service-role-key-must-never-leak"
-
 S = AccountStatus
 
 
@@ -49,7 +42,7 @@ def _headers(sub: str) -> dict[str, str]:
 
 
 class World:
-    """Accounts, journal, cardiolab data and Supabase users of one test."""
+    """Accounts, journal, cardiolab data and Keycloak users of one test."""
 
     def __init__(self) -> None:
         """Start empty, with one shared list of calls."""
@@ -67,9 +60,9 @@ class World:
         rows: int = 3,
         account: bool = True,
     ) -> str:
-        """Add a user: Supabase login, health rows and (optionally) account."""
+        """Add a user: Keycloak login, health rows and (optionally) account."""
         user_id = str(uuid.uuid4())
-        self.auth.users.add(user_id)
+        self.auth.add(user_id)
         self.health.rows[user_id] = rows
         if account:
             self.accounts.accounts[user_id] = make_account(
@@ -113,7 +106,7 @@ class TestDeletionService:
     """delete_account(): order of the steps, guards, failure and retry."""
 
     def test_steps_run_in_order_and_erase_everything(self, world: World) -> None:
-        """Cardiolab data, then the account, then the Supabase user: nothing is left."""
+        """Cardiolab data, then the account, then the Keycloak user: nothing is left."""
         user = world.user(rows=5)
         report = world.delete(user)
         assert world.calls == ["health", "account", "auth"]
@@ -139,7 +132,7 @@ class TestDeletionService:
         assert report.health_rows == 0
 
     def test_not_configured_deletes_nothing(self, world: World) -> None:
-        """Without the service_role key, nothing is deleted at all."""
+        """Without the Keycloak client secret, nothing is deleted at all."""
         user = world.user()
         world.auth.configured = False
         with pytest.raises(AuthAdminUnavailableError):
@@ -173,10 +166,10 @@ class TestDeletionService:
     def test_auth_failure_keeps_database_steps_then_retry_finishes(
         self, world: World
     ) -> None:
-        """A Supabase failure keeps the database steps; a retry finishes."""
+        """A Keycloak failure keeps the database steps; a retry finishes."""
         user = world.user()
         world.auth.fail = True
-        with pytest.raises(AuthDeletionError):
+        with pytest.raises(AuthAdminError):
             world.delete(user)
         assert user not in world.accounts.accounts
         assert user not in world.health.rows
@@ -198,102 +191,6 @@ class TestDeletionService:
         assert entry.details == {"by": "self", "account": True, "health_rows": 2}
 
 
-class _Response(io.BytesIO):
-    """Minimal answer of urlopen, usable as a context manager."""
-
-
-class TestGoTrueAdmin:
-    """GoTrueAdmin: request sent, answers, and the key never leaks."""
-
-    def _http_error(self, code: int) -> urllib.error.HTTPError:
-        return urllib.error.HTTPError("url", code, "error", {}, io.BytesIO(b"{}"))
-
-    def test_sends_delete_with_the_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The request is a DELETE on the admin route, key in the headers."""
-        sent = []
-
-        def fake_urlopen(request, timeout):
-            sent.append((request, timeout))
-            return _Response(b"{}")
-
-        monkeypatch.setattr(account_deletion.urllib.request, "urlopen", fake_urlopen)
-        client = GoTrueAdmin("http://gw:8000/", _KEY, timeout=3)
-        assert client.delete_user("abc") is True
-        ((request, timeout),) = sent
-        assert request.get_method() == "DELETE"
-        assert request.full_url == "http://gw:8000/auth/v1/admin/users/abc"
-        assert request.get_header("Apikey") == _KEY
-        assert request.get_header("Authorization") == f"Bearer {_KEY}"
-        assert timeout == 3
-
-    def test_unknown_user_is_not_an_error(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A 404 from GoTrue means already deleted."""
-
-        def fake_urlopen(request, timeout):
-            raise self._http_error(404)
-
-        monkeypatch.setattr(account_deletion.urllib.request, "urlopen", fake_urlopen)
-        assert GoTrueAdmin("http://gw", _KEY).delete_user("abc") is False
-
-    @pytest.mark.parametrize(
-        "error",
-        [
-            urllib.error.HTTPError("u", 500, "e", {}, io.BytesIO(b"")),
-            urllib.error.HTTPError("u", 401, "e", {}, io.BytesIO(b"")),
-            urllib.error.URLError("connection refused"),
-            TimeoutError(),
-        ],
-    )
-    def test_failures_raise_without_the_key(
-        self, monkeypatch: pytest.MonkeyPatch, error: Exception
-    ) -> None:
-        """Errors carry the status only, never the key nor the request."""
-
-        def fake_urlopen(request, timeout):
-            raise error
-
-        monkeypatch.setattr(account_deletion.urllib.request, "urlopen", fake_urlopen)
-        with pytest.raises(AuthDeletionError) as info:
-            GoTrueAdmin("http://gw", _KEY).delete_user("abc")
-        assert _KEY not in str(info.value)
-        assert info.value.__cause__ is None
-
-    @pytest.mark.parametrize(
-        ("url", "key"),
-        [("http://gw", ""), ("", _KEY), ("file:///etc/passwd", _KEY)],
-    )
-    def test_not_configured(self, url: str, key: str) -> None:
-        """A missing key or a non-http URL is refused before sending."""
-        with pytest.raises(AuthAdminUnavailableError):
-            GoTrueAdmin(url, key).ensure_configured()
-
-    def test_failure_log_does_not_contain_the_key(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """Logs hold neither the key nor the user id."""
-
-        def fake_urlopen(request, timeout):
-            raise self._http_error(500)
-
-        monkeypatch.setattr(account_deletion.urllib.request, "urlopen", fake_urlopen)
-        world = World()
-        user = world.user()
-        caplog.set_level(logging.DEBUG)
-        with pytest.raises(AuthDeletionError):
-            delete_account(
-                user,
-                actor_id=user,
-                accounts=world.accounts,
-                auth_admin=GoTrueAdmin("http://gw", _KEY),
-                erase_health_data=world.health,
-            )
-        assert "Supabase Auth answered 500" in caplog.text
-        assert _KEY not in caplog.text
-        assert user not in caplog.text
-
-
 class TestDeleteMe:
     """DELETE /v1/me: every status, retry, guards."""
 
@@ -310,7 +207,7 @@ class TestDeleteMe:
         assert world.journal.entries[-1].details["by"] == "self"
 
     def test_without_account_row(self, client: TestClient, world: World) -> None:
-        """A Supabase user without account can erase themself."""
+        """A Keycloak user without account can erase themself."""
         user = world.user(account=False)
         response = client.delete("/v1/me", headers=_headers(user))
         assert response.status_code == status.HTTP_204_NO_CONTENT
@@ -325,7 +222,7 @@ class TestDeleteMe:
         assert response.status_code == status.HTTP_204_NO_CONTENT
 
     def test_auth_failure_then_retry(self, client: TestClient, world: World) -> None:
-        """502 when Supabase fails, then 204 on the retry."""
+        """502 when Keycloak fails, then 204 on the retry."""
         user = world.user()
         world.auth.fail = True
         response = client.delete("/v1/me", headers=_headers(user))
@@ -404,7 +301,7 @@ class TestAdminDelete:
     def test_supabase_user_without_account(
         self, client: TestClient, world: World, admin: str
     ) -> None:
-        """A Supabase user without account can be erased."""
+        """A Keycloak user without account can be erased."""
         user = world.user(account=False)
         response = client.delete(f"/v1/admin/accounts/{user}", headers=_headers(admin))
         assert response.status_code == status.HTTP_204_NO_CONTENT
