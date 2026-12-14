@@ -32,6 +32,7 @@ from app.services.accounts import (
     AccountStatus,
 )
 from app.services.audit import AuditRepository
+from app.services.consents import ConsentRepository
 from app.services.db import erase_health_data, get_connection
 from app.services.first_login import IdentityRefusedError, account_on_first_login
 from app.services.keycloak_admin import (
@@ -40,6 +41,7 @@ from app.services.keycloak_admin import (
     AuthAdminUnavailableError,
     shared_keycloak_admin,
 )
+from app.services.settings import SettingsRepository
 
 _STATUS_MESSAGES = {
     AccountStatus.PENDING: "Your account is waiting for approval",
@@ -85,6 +87,16 @@ def get_accounts(conn: Annotated[object, Depends(get_db)]) -> AccountRepository:
 def get_audit_log(conn: Annotated[object, Depends(get_db)]) -> AuditRepository:
     """Provide an ``AuditRepository`` on the request's connection."""
     return AuditRepository(conn)
+
+
+def get_consents(conn: Annotated[object, Depends(get_db)]) -> ConsentRepository:
+    """Provide a ``ConsentRepository`` on the request's connection."""
+    return ConsentRepository(conn)
+
+
+def get_settings(conn: Annotated[object, Depends(get_db)]) -> SettingsRepository:
+    """Provide a ``SettingsRepository`` on the request's connection."""
+    return SettingsRepository(conn)
 
 
 def get_auth_admin() -> AuthAdmin:
