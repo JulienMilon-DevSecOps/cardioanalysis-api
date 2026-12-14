@@ -7,13 +7,17 @@ journaled by the account service; this router only maps its errors to HTTP:
 Suspending or rejecting also ends the user's Keycloak sessions. If Keycloak
 fails, the status change is kept (the API checks the status on every request)
 and the response says ``sessions_revoked: false``; the failure is logged.
+
+Approving and rejecting send the user an e-mail after the response
+(``app/services/notifications.py``); a failed e-mail is logged and never
+cancels the status change.
 """
 
 import logging
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
 from app.dependencies import (
     get_accounts,
@@ -21,6 +25,7 @@ from app.dependencies import (
     get_auth_admin,
     get_beta_surveys,
     get_health_eraser,
+    get_mailer,
     require_admin,
 )
 from app.routers.erasure import erase
@@ -37,6 +42,7 @@ from app.schemas.admin import (
     BulkActionResponse,
     BulkActionResult,
 )
+from app.services import notifications
 from app.services.accounts import (
     Account,
     AccountAction,
@@ -53,6 +59,7 @@ from app.services.keycloak_admin import (
     AuthAdminError,
     AuthAdminUnavailableError,
 )
+from app.services.mailer import Mailer
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +68,13 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 Admin = Annotated[Account, Depends(require_admin)]
 Accounts = Annotated[AccountRepository, Depends(get_accounts)]
 IdentityAdmin = Annotated[AuthAdmin, Depends(get_auth_admin)]
+Mail = Annotated[Mailer, Depends(get_mailer)]
+
+# E-mail sent to the user after each action (none for suspend / reactivate)
+_ACTION_MAILS = {
+    AccountAction.APPROVE: notifications.account_approved,
+    AccountAction.REJECT: notifications.account_rejected,
+}
 
 # Actions after which the user's Keycloak sessions are ended
 _REVOKING_ACTIONS = {AccountAction.SUSPEND, AccountAction.REJECT}
@@ -171,6 +185,23 @@ def _change_status(
         ) from exc
 
 
+def _queue_mail(
+    background: BackgroundTasks,
+    action: AccountAction,
+    user_id: str,
+    display_name: str,
+    *,
+    mailer: Mailer,
+    auth_admin: AuthAdmin,
+) -> None:
+    """Send the action's e-mail to the user after the response, if it has one."""
+    send = _ACTION_MAILS.get(action)
+    if send is not None:
+        background.add_task(
+            send, user_id, display_name, mailer=mailer, auth_admin=auth_admin
+        )
+
+
 def _revoke_sessions(auth_admin: AuthAdmin, user_id: str) -> bool:
     """End the user's Keycloak sessions; ``False`` (logged) if Keycloak failed."""
     try:
@@ -198,20 +229,48 @@ def _change_status_and_revoke(
 
 @router.post("/accounts/{user_id}/approve")
 def approve_account(
-    user_id: UUID, admin: Admin, accounts: Accounts
+    user_id: UUID,
+    admin: Admin,
+    accounts: Accounts,
+    auth_admin: IdentityAdmin,
+    mailer: Mail,
+    background: BackgroundTasks,
 ) -> AdminAccountResponse:
-    """Approve a pending account."""
-    return _detail(_change_status(accounts, str(user_id), AccountAction.APPROVE, admin))
+    """Approve a pending account; the user gets « Votre compte est ouvert »."""
+    account = _change_status(accounts, str(user_id), AccountAction.APPROVE, admin)
+    _queue_mail(
+        background,
+        AccountAction.APPROVE,
+        account.user_id,
+        account.display_name,
+        mailer=mailer,
+        auth_admin=auth_admin,
+    )
+    return _detail(account)
 
 
 @router.post("/accounts/{user_id}/reject")
 def reject_account(
-    user_id: UUID, admin: Admin, accounts: Accounts, auth_admin: IdentityAdmin
+    user_id: UUID,
+    admin: Admin,
+    accounts: Accounts,
+    auth_admin: IdentityAdmin,
+    mailer: Mail,
+    background: BackgroundTasks,
 ) -> AdminAccountResponse:
-    """Reject a pending account and end its Keycloak sessions."""
-    return _change_status_and_revoke(
+    """Reject a pending account, end its Keycloak sessions and tell the user."""
+    response = _change_status_and_revoke(
         accounts, auth_admin, str(user_id), AccountAction.REJECT, admin
     )
+    _queue_mail(
+        background,
+        AccountAction.REJECT,
+        response.user_id,
+        response.display_name,
+        mailer=mailer,
+        auth_admin=auth_admin,
+    )
+    return response
 
 
 @router.post("/accounts/{user_id}/suspend")
@@ -273,12 +332,18 @@ def delete_account(
 
 @router.post("/accounts/bulk")
 def bulk_action(
-    body: BulkActionRequest, admin: Admin, accounts: Accounts, auth_admin: IdentityAdmin
+    body: BulkActionRequest,
+    admin: Admin,
+    accounts: Accounts,
+    auth_admin: IdentityAdmin,
+    mailer: Mail,
+    background: BackgroundTasks,
 ) -> BulkActionResponse:
     """Apply one action to several accounts, each one independently.
 
     An account that cannot change (already processed, missing, own account)
-    does not stop the others: each result says what happened.
+    does not stop the others: each result says what happened. Each approved
+    or rejected account gets its e-mail, as with the single routes.
     """
     action = AccountAction(body.action)
     results: list[BulkActionResult] = []
@@ -307,6 +372,14 @@ def bulk_action(
                 _revoke_sessions(auth_admin, user_id)
                 if action in _REVOKING_ACTIONS
                 else None
+            )
+            _queue_mail(
+                background,
+                action,
+                account.user_id,
+                account.display_name,
+                mailer=mailer,
+                auth_admin=auth_admin,
             )
             results.append(
                 BulkActionResult(

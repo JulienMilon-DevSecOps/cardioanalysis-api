@@ -110,6 +110,28 @@ Content of milestone **V-0.3.0** (in progress).
   `tests/test_beta_survey_integration.py` (setting, replace, one row, check constraint,
   cascade); admin detail and `/v1/me` tests.
 
+### Added — E-mails sent by the API (#26)
+
+* **`app/services/mailer.py`**: SMTP sending with `smtplib`, one connection per e-mail,
+  certificates verified. `SMTP_SECURITY`: `ssl` (465), `starttls` (587) or `none` (local
+  Mailpit only: a password over an unencrypted connection is refused). Text and HTML parts,
+  `Reply-To`, `Auto-Submitted: auto-generated`, one e-mail per recipient. The password is
+  never logged nor printed.
+* **`app/services/mail_templates.py`**: French e-mails from the mock-ups (prompt 16 ter):
+  account opened, request not accepted, new request (administrator), registration reopened
+  (waiting list, used by #24). Display names escaped in HTML; subject kept on one line.
+* **`app/services/notifications.py`**, sent after the response (`BackgroundTasks`):
+  approve and reject (single and bulk) tell the user; a new `pending` account at its first
+  call tells `MAIL_ADMIN_TO`. The user's address is read from Keycloak when sending, never
+  stored. A failure is logged (kind and error type only) and never cancels the action.
+* **Configuration**: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`,
+  `SMTP_PASSWORD`, `SMTP_SENDER`, `SMTP_SENDER_NAME`, `MAIL_REPLY_TO`, `MAIL_ADMIN_TO`,
+  `APP_URL`. No SMTP host → no e-mail.
+* **`IdentityUser.email`**: read from Keycloak for sending only.
+* Tests: `tests/test_mailer.py` (connection modes, refusals, headers, templates,
+  notifications, routes, first call); every test uses an in-memory fake mailer
+  (`tests/conftest.py`), so no test can send a real e-mail.
+
 ### Changed — Documentation
 
 * **README** reorganised: overview, architecture, authentication and authorization, local

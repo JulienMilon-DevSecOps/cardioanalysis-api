@@ -28,10 +28,11 @@ from collections.abc import Callable, Iterator
 from typing import Annotated
 
 import psycopg2
-from fastapi import Depends, HTTPException, status
+from fastapi import BackgroundTasks, Depends, HTTPException, status
 
 from app.auth.dependency import get_current_user
 from app.auth.schemas import CurrentUser
+from app.services import notifications
 from app.services.accounts import (
     Account,
     AccountRepository,
@@ -50,6 +51,7 @@ from app.services.keycloak_admin import (
     AuthAdminUnavailableError,
     shared_keycloak_admin,
 )
+from app.services.mailer import Mailer, shared_mailer
 from app.services.settings import SettingsRepository
 
 logger = logging.getLogger(__name__)
@@ -127,6 +129,11 @@ def get_auth_admin() -> AuthAdmin:
     return shared_keycloak_admin()
 
 
+def get_mailer() -> Mailer:
+    """Provide the SMTP mailer (one per process; sends nothing if not configured)."""
+    return shared_mailer()
+
+
 def get_health_eraser() -> Callable[[str], dict[str, int]]:
     """Provide the function erasing a user's cardiolab data."""
     return erase_health_data
@@ -156,14 +163,17 @@ def get_account(
     user: Annotated[CurrentUser, Depends(get_current_user)],
     accounts: Annotated[AccountRepository, Depends(get_accounts)],
     auth_admin: Annotated[AuthAdmin, Depends(get_auth_admin)],
+    mailer: Annotated[Mailer, Depends(get_mailer)],
+    background: BackgroundTasks,
 ) -> Account:
     """Return the account of the authenticated user, whatever its status.
 
     At the user's first call, the ``pending`` account is created, once
     Keycloak has confirmed that the user exists, is enabled and has verified
     its email (``app/services/first_login.py``). Later calls do not ask
-    Keycloak. Also records the user's activity (``last_seen_at``, at most once
-    a minute).
+    Keycloak. The administrator is then told by e-mail, after the response
+    (``MAIL_ADMIN_TO``; rarely twice if two first calls race). Also records
+    the user's activity (``last_seen_at``, at most once a minute).
 
     Raises:
         HTTPException: 403 ``account_missing`` (subject not a user id, or user
@@ -194,6 +204,9 @@ def get_account(
                     "message": "Account creation is not available right now",
                 },
             ) from exc
+        background.add_task(
+            notifications.new_request, account.display_name, mailer=mailer
+        )
     accounts.touch_last_seen(user.id)
     return account
 

@@ -50,6 +50,8 @@ class IdentityUser:
     enabled: bool
     email_verified: bool
     first_name: str | None = None
+    # Read only to send an e-mail at that moment, never stored by the API
+    email: str | None = None
 
 
 class AuthAdmin(Protocol):
@@ -207,6 +209,7 @@ class KeycloakAdmin:
             enabled=bool(data.get("enabled", False)),
             email_verified=bool(data.get("emailVerified", False)),
             first_name=data.get("firstName"),
+            email=data.get("email") or None,
         )
 
     def delete_user(self, user_id: str) -> bool:
