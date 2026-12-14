@@ -51,6 +51,23 @@ Content of milestone **V-0.3.0** (in progress).
   `KEYCLOAK_ADMIN_CLIENT_SECRET` replace `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`
   (removed): the API no longer depends on Supabase.
 
+### Added — Consents (#29)
+
+* **Migrations `A003__app_settings.sql`** (settings table, one JSON value per key, with the
+  `consent_versions` setting: version in force of each document, `2026-12` for now) and
+  **`A004__consents.sql`** (append-only history of agreements: a trigger refuses any
+  `UPDATE`; rows deleted with the account by `ON DELETE CASCADE`).
+* **`GET /v1/me/consents`** (any status): current state of the five documents (`age_18`,
+  `terms`, `health_data` required; `contact`, `newsletter` optional) with `up_to_date`, and
+  the full history, newest first.
+* **`POST /v1/me/consents`** (pending, approved): `{type, granted, version}`. A change adds a
+  row dated by the server (`source` `profile`, or `reconsent` for a new version of the
+  document); repeating the current state writes nothing. Errors: `409 use_account_deletion`
+  (withdrawing a required agreement), `422 consent_version_mismatch` (version not in force),
+  `503 consent_versions_unavailable` (setting missing).
+* Tests: `tests/test_consents.py` (rules and routes, in-memory fakes) and
+  `tests/test_consents_integration.py` (append only, trigger, order, cascade).
+
 ### Changed — Tests
 
 * **`tests/tokens.py`**: throwaway RSA key pair, fake JWKS client and Keycloak-shaped token
