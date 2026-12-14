@@ -7,7 +7,7 @@ backend).
 
 Usage::
 
-    python -m app.accounts create <user_id> --display-name Juju --status approved --role admin
+    python -m app.accounts create <user_id> --display-name Bob --status approved --role admin
     python -m app.accounts set-role <user_id> admin
     python -m app.accounts list [--status pending]
 

@@ -5,7 +5,7 @@ scores or HRV profiles.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -27,7 +27,7 @@ class AdminAccountRecord(BaseModel):
 
 
 class AdminAccountResponse(AdminAccountRecord):
-    """Detail of an account (beta survey and optional consents: later issues)."""
+    """An account after a change, or as part of its detail."""
 
     status_changed_by: str | None = None
     onboarding_completed: bool
@@ -35,6 +35,24 @@ class AdminAccountResponse(AdminAccountRecord):
     # false = status changed anyway (it is checked on every request), but the
     # sessions are still open in Keycloak; null for the other actions.
     sessions_revoked: bool | None = None
+
+
+class AdminBetaSurvey(BaseModel):
+    """The account's answers to the beta survey (no health question in it)."""
+
+    version: str
+    answers: dict[str, Any]
+    submitted_at: datetime
+    updated_at: datetime | None = None
+
+
+class AdminAccountDetail(AdminAccountResponse):
+    """Detail of an account: ``beta_survey`` is ``null`` if the user did not answer.
+
+    Optional consents: a later issue.
+    """
+
+    beta_survey: AdminBetaSurvey | None = None
 
 
 class AdminAccountPage(BaseModel):

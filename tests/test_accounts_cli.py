@@ -90,7 +90,7 @@ def test_create_with_invalid_name_fails(
 def test_user_id_must_be_a_uuid(store: FakeAccountRepository) -> None:
     """A malformed user id is refused by the argument parser."""
     with pytest.raises(SystemExit):
-        cli.main(["create", "juju", "--display-name", "Test"])
+        cli.main(["create", "bob", "--display-name", "Test"])
 
 
 def test_set_role(store: FakeAccountRepository) -> None:

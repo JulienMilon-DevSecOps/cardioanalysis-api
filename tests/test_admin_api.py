@@ -11,7 +11,7 @@ import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
 
-from app.dependencies import get_accounts, get_audit_log
+from app.dependencies import get_accounts, get_audit_log, get_beta_surveys
 from app.main import app
 from app.routers import auth as auth_router
 from app.services.accounts import (
@@ -27,6 +27,7 @@ from tests.fakes import (
     FakeAccountRepository,
     FakeAuditRepository,
     FakeAuthAdmin,
+    FakeBetaSurveyRepository,
     make_account,
 )
 from tests.tokens import auth_headers
@@ -104,6 +105,15 @@ def store(journal: FakeAuditRepository):
     yield fake
     app.dependency_overrides.pop(get_accounts, None)
     app.dependency_overrides.pop(get_audit_log, None)
+
+
+@pytest.fixture(autouse=True)
+def surveys():
+    """Empty in-memory beta survey answers (read by the account detail)."""
+    fake = FakeBetaSurveyRepository()
+    app.dependency_overrides[get_beta_surveys] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_beta_surveys, None)
 
 
 def _add(
@@ -199,13 +209,13 @@ class TestListAccounts:
         self, client: TestClient, store: FakeAccountRepository, admin: str
     ) -> None:
         """Search on the display name or on the start of the user id."""
-        nana = _add(store, name="Nana", days=1)
+        alice = _add(store, name="Alice", days=1)
         other = _add(store, name="Other", days=2)
 
-        by_name = client.get("/v1/admin/accounts?q=nan", headers=_headers(admin))
+        by_name = client.get("/v1/admin/accounts?q=lic", headers=_headers(admin))
         by_id = client.get(f"/v1/admin/accounts?q={other[:8]}", headers=_headers(admin))
 
-        assert [a["user_id"] for a in by_name.json()["items"]] == [nana]
+        assert [a["user_id"] for a in by_name.json()["items"]] == [alice]
         assert other in [a["user_id"] for a in by_id.json()["items"]]
 
     def test_pagination(
@@ -261,13 +271,49 @@ class TestReadAccount:
         self, client: TestClient, store: FakeAccountRepository, admin: str
     ) -> None:
         """The detail adds who changed the status and the onboarding flag."""
-        user = _add(store, name="Nana")
+        user = _add(store, name="Alice")
 
         body = client.get(f"/v1/admin/accounts/{user}", headers=_headers(admin)).json()
 
-        assert body["display_name"] == "Nana"
+        assert body["display_name"] == "Alice"
         assert body["onboarding_completed"] is False
         assert body["status_changed_by"] is None
+        assert body["beta_survey"] is None
+
+    def test_detail_with_beta_survey(
+        self,
+        client: TestClient,
+        store: FakeAccountRepository,
+        admin: str,
+        surveys: FakeBetaSurveyRepository,
+    ) -> None:
+        """The detail shows the answers to the beta survey."""
+        user = _add(store)
+        surveys.save(user, "2026-12", {"source": "linkedin", "sports": ["trail"]})
+
+        body = client.get(f"/v1/admin/accounts/{user}", headers=_headers(admin)).json()
+
+        assert body["beta_survey"]["version"] == "2026-12"
+        assert body["beta_survey"]["answers"] == {
+            "source": "linkedin",
+            "sports": ["trail"],
+        }
+        assert body["beta_survey"]["submitted_at"]
+
+    def test_list_has_no_beta_survey(
+        self,
+        client: TestClient,
+        store: FakeAccountRepository,
+        admin: str,
+        surveys: FakeBetaSurveyRepository,
+    ) -> None:
+        """The answers are only in the detail, not in the list."""
+        user = _add(store)
+        surveys.save(user, "2026-12", {"source": "linkedin"})
+
+        body = client.get("/v1/admin/accounts", headers=_headers(admin)).json()
+
+        assert all("beta_survey" not in item for item in body["items"])
 
     def test_unknown_account(
         self, client: TestClient, store: FakeAccountRepository, admin: str
@@ -284,7 +330,7 @@ class TestReadAccount:
         self, client: TestClient, store: FakeAccountRepository, admin: str
     ) -> None:
         """A malformed id in the path → 422, before any database access."""
-        response = client.get("/v1/admin/accounts/juju", headers=_headers(admin))
+        response = client.get("/v1/admin/accounts/bob", headers=_headers(admin))
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 

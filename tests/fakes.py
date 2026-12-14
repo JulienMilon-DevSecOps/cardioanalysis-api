@@ -14,6 +14,7 @@ from app.services.accounts import (
     next_status,
 )
 from app.services.audit import AuditEntry
+from app.services.beta_survey import SurveyResponse
 from app.services.consents import ConsentRecord, ConsentType, decide
 from app.services.features import (
     Feature,
@@ -359,6 +360,40 @@ class FakeConsentRepository:
             ConsentRecord(consent_type, version, granted, source, datetime.now(UTC)),
         )
         return True
+
+
+class FakeBetaSurveyRepository:
+    """Same interface as ``BetaSurveyRepository``, backed by a dict.
+
+    ``accounts`` (optional) is checked by ``save``, like the foreign key.
+    """
+
+    def __init__(self, accounts: "FakeAccountRepository | None" = None) -> None:
+        """Start without any answer."""
+        self.responses: dict[str, SurveyResponse] = {}
+        self._accounts = accounts
+
+    def get(self, user_id: str) -> SurveyResponse | None:
+        """Return the user's answers, or ``None``."""
+        return self.responses.get(user_id)
+
+    def save(self, user_id: str, version: str, answers: dict) -> SurveyResponse:
+        """Create or replace; a replacement keeps ``submitted_at``."""
+        if self._accounts is not None and self._accounts.get(user_id) is None:
+            raise AccountNotFoundError(user_id)
+        now = datetime.now(UTC)
+        previous = self.responses.get(user_id)
+        self.responses[user_id] = SurveyResponse(
+            version=version,
+            answers=dict(answers),
+            submitted_at=previous.submitted_at if previous else now,
+            updated_at=now if previous else None,
+        )
+        return self.responses[user_id]
+
+    def delete(self, user_id: str) -> bool:
+        """Delete the user's answers; tell whether there were any."""
+        return self.responses.pop(user_id, None) is not None
 
 
 def make_feature(

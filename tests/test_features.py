@@ -226,6 +226,7 @@ class TestRequireFeature:
 _ADMIN_PREFIX = "/v1/admin"
 _NEVER_GATED = {
     "/v1/me",
+    "/v1/me/beta-survey",
     "/v1/me/consents",
     "/v1/me/features",
     "/v1/me/onboarding/complete",

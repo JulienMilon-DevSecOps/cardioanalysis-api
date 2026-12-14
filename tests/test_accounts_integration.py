@@ -305,13 +305,13 @@ def test_first_login_creates_a_pending_account_once(
     """ON CONFLICT DO NOTHING: second call returns the same account, one entry."""
     user = str(uuid.uuid4())
 
-    first = repo.create_on_first_login(user, "Nana")
+    first = repo.create_on_first_login(user, "Alice")
     second = repo.create_on_first_login(user, "Autre nom")
 
     assert second == first
     assert first.status is AccountStatus.PENDING
     assert first.role is AccountRole.USER
-    assert first.display_name == "Nana"
+    assert first.display_name == "Alice"
     assert first.status_changed_at is None
     entries, total = journal.list_entries()
     assert total == 1
@@ -400,19 +400,19 @@ def test_writes_without_audit_source_are_not_journaled(
 
 def test_search(repo: AccountRepository) -> None:
     """Name anywhere (case insensitive), id prefix, status, pagination, total."""
-    nana = str(uuid.uuid4())
-    repo.create(nana, "Nana")
+    alice = str(uuid.uuid4())
+    repo.create(alice, "Alice")
     others = [str(uuid.uuid4()) for _ in range(3)]
     for i, user in enumerate(others):
         repo.create(user, f"Other {i}", status=AccountStatus.APPROVED)
 
-    by_name, total_name = repo.search(q="NAN")
+    by_name, total_name = repo.search(q="LIC")
     by_id, _ = repo.search(q=others[0][:8])
     approved_page, total_approved = repo.search(
         status=AccountStatus.APPROVED, limit=2, offset=1
     )
 
-    assert ([a.user_id for a in by_name], total_name) == ([nana], 1)
+    assert ([a.user_id for a in by_name], total_name) == ([alice], 1)
     assert others[0] in [a.user_id for a in by_id]
     assert total_approved == 3
     assert [a.user_id for a in approved_page] == others[1:]

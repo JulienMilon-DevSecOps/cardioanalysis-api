@@ -48,6 +48,7 @@ Available today (v0.3.0, in progress):
 - **Administration**, with an audit journal.
 - **Account deletion** (right to erasure).
 - **Consents**, dated and versioned.
+- **Beta survey**: optional and kept apart from the account.
 - **Feature flags**.
 
 The HRV endpoints (import, measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
@@ -94,6 +95,7 @@ cardioanalysis-api/
 │   │   ├── health.py         #   GET /health
 │   │   ├── auth.py           #   /v1/me (read, update, onboarding, delete)
 │   │   ├── consents.py       #   /v1/me/consents
+│   │   ├── beta_survey.py    #   /v1/me/beta-survey
 │   │   ├── features.py       #   /v1/me/features, /v1/admin/features
 │   │   ├── admin.py          #   /v1/admin (accounts, status changes, deletion, journal)
 │   │   └── erasure.py        #   Account deletion shared by /me and /admin
@@ -107,6 +109,7 @@ cardioanalysis-api/
 │   │   ├── audit.py          #   Administration journal
 │   │   ├── consents.py       #   Consent rules and history
 │   │   ├── settings.py       #   app_settings table
+│   │   ├── beta_survey.py    #   Beta survey: versioned questions, answers
 │   │   ├── features.py       #   Feature access rule, states and overrides
 │   │   └── migrations.py     #   Migration discovery and runner
 │   ├── migrations/           # SQL migrations of the API's tables (A<nnn>__*.sql)
@@ -243,6 +246,9 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | DELETE | `/v1/me` | any (a valid token is enough) | Delete the account, all its data and the login → `204` (see [Account deletion](#account-deletion)) |
 | GET    | `/v1/me/consents` | any | Current state of every agreement, with the full history (see [Consents](#consents)) |
 | POST   | `/v1/me/consents` | pending, approved | Agree to or withdraw one document, e.g. `{"type": "newsletter", "granted": true, "version": "2026-12"}` → the new state |
+| GET    | `/v1/me/beta-survey` | pending, approved | Survey version to answer and the user's answers, or `null` (see [Beta survey](#beta-survey)) |
+| PUT    | `/v1/me/beta-survey` | pending, approved | Create or replace the answers: `{"version": "2026-12", "answers": {"source": "linkedin", "sports": ["trail"]}}` |
+| DELETE | `/v1/me/beta-survey` | pending, approved | Delete the answers → `204` (safe to repeat) |
 | GET    | `/v1/me/features` | approved | Features the user can use, e.g. `{"features": [{"key": "readiness", "beta": false}, …]}`. The front builds its menu from this list (see [Features](#features)) |
 
 ### Administration
@@ -252,7 +258,7 @@ These routes are reserved to **approved** accounts whose `accounts.role` is `adm
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET    | `/v1/admin/accounts?status=&q=&limit=&offset=` | List accounts, oldest first. `q` searches the display name and the start of the user id; e-mails stay in Keycloak. `limit` is 1–200 (default 50) |
-| GET    | `/v1/admin/accounts/{user_id}` | One account, with who last changed its status |
+| GET    | `/v1/admin/accounts/{user_id}` | One account, with who last changed its status and its answers to the beta survey (`beta_survey`, or `null`) |
 | POST   | `/v1/admin/accounts/{user_id}/approve` · `/reject` · `/suspend` · `/reactivate` | Change the status. `/reject` and `/suspend` also end the user's Keycloak sessions (`sessions_revoked`) |
 | POST   | `/v1/admin/accounts/bulk` | `{"ids": [...], "action": "approve"}` with 1–100 ids. Each account is processed independently, with one result per id |
 | DELETE | `/v1/admin/accounts/{user_id}` | Delete an account, its data and its login → `204`. `404` if nothing exists for this id; on one's own account → `409 own_account` |
@@ -291,10 +297,13 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |
 | Invalid body or parameter | 422 | — |
 | Consent for a document version that is not in force | 422 | `consent_version_mismatch` |
+| Beta survey: answers for a version that is not in force | 422 | `survey_version_mismatch` |
+| Beta survey: answers not matching the questions (standard validation format, under `body.answers`) | 422 | — |
 | Data deleted but not the Keycloak user (call again) | 502 | `auth_deletion_failed` |
 | Keycloak's public keys unreachable, or Keycloak not configured | 503 | `auth_unavailable` |
 | Keycloak's admin API unreachable or not configured | 503 | `auth_admin_unavailable` |
 | Consent document versions not configured | 503 | `consent_versions_unavailable` |
+| Survey version not configured, or unknown to the API | 503 | `survey_unavailable` |
 | Database unreachable | 503 | — |
 
 ### Account deletion
@@ -302,7 +311,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 This implements the right to erasure (GDPR art. 17). `DELETE /v1/me` (by the user) and `DELETE /v1/admin/accounts/{user_id}` (by an administrator) delete, in this order:
 
 1. All the user's cardiolab data (measurements, sessions, HRV profile), in one transaction.
-2. The `accounts` row. The user's consents and feature overrides go with it (`ON DELETE CASCADE`). An `account.delete` journal entry records:
+2. The `accounts` row. The user's consents, beta survey answers and feature overrides go with it (`ON DELETE CASCADE`). An `account.delete` journal entry records:
    - who deleted it (`by`: `self` or `admin`);
    - whether an account existed;
    - the number of health rows deleted.
@@ -337,6 +346,32 @@ SET value = jsonb_set(value, '{terms}', '"2027-03"'), updated_at = now()
 WHERE key = 'consent_versions';
 ```
 
+### Beta survey
+
+At sign-up, after the e-mail is verified, the front offers a short optional survey, so the beta testers are better known (statistics, always aggregated). It has **no health question** and is stored apart from the account (GDPR art. 5, data minimisation).
+
+- **Versioned questions.** Each survey version has its own model in `app/services/beta_survey.py`; the `survey_version` setting (table `app_settings`) names the version shown to the users. Answers are only accepted for that version (`422 survey_version_mismatch` otherwise) and are checked against its questions: unknown question, unknown choice or broken rule → `422`.
+- **Every question is optional.** `{}` is valid; unanswered questions are not stored.
+- **Codes, not wording.** Answers are stable codes (`"running"`, `"under_2"`…): the front owns the wording, the statistics count the codes.
+- **One answer set per user.** `PUT` creates or replaces it (`submitted_at` is kept, `updated_at` is set); `DELETE` removes it.
+- **Who sees it.** The user, while `pending` or `approved`, and administrators in the account detail. `GET /v1/me` never returns it.
+
+Questions of version `2026-12`:
+
+| Field | Question | Codes |
+|---|---|---|
+| `source` | How did you hear of cardioanalysis? (one choice) | `linkedin`, `strava`, `club_or_coach`, `word_of_mouth`, `other_social_network`, `other` |
+| `source_other` | Free text, only with `other` | 1–50 characters |
+| `sports` | Sports practised (several choices) | `running`, `trail`, `cycling`, `swimming`, `triathlon`, `strength`, `team_sports`, `cross_country_skiing`, `other` |
+| `weekly_hours` | Training hours per week | `under_2`, `2_to_5`, `5_to_10`, `over_10` |
+| `practice` | Practice | `leisure`, `amateur_competition`, `elite` |
+| `sensors` | Sensors owned (several choices, `none` alone) | `chest_strap`, `sports_watch`, `ring_or_band`, `none` |
+| `hrv_tracking` | Do you already measure your HRV? | `never`, `sometimes`, `every_morning` |
+| `hrv_app` | Free text, only with `sometimes` or `every_morning` | 1–50 characters |
+| `goals` | What do you expect most? (two choices at most) | `recovery`, `training_load`, `progress`, `overtraining`, `body_awareness`, `curiosity` |
+
+To publish new questions: add a model for the new version, deploy, then change the setting (`UPDATE cardioanalysis.app_settings SET value = '"2027-06"', updated_at = now() WHERE key = 'survey_version';`). Earlier answers then show `up_to_date: false`.
+
 ### Features
 
 Features can be switched on and off without a deployment, globally or for a single account. Each feature has a **state**:
@@ -353,7 +388,7 @@ Rules:
 - **Immediate effect.** The state is read on every request, so switching a feature off applies at once.
 - **Unknown keys** count as `off`.
 - **Locked features.** A locked feature always stays `all` and takes no override. `data.export` (personal data export, GDPR art. 20) is locked: it can never be switched off, either through the API (`409 feature_locked`) or in SQL (a database constraint blocks it).
-- **Safety.** Administration routes and the account and GDPR routes (`/v1/me`, consents, deletion) never depend on a feature. Switching every feature off therefore cannot lock an administrator out, and a test enforces this rule.
+- **Safety.** Administration routes and the account and GDPR routes (`/v1/me`, consents, beta survey, deletion) never depend on a feature. Switching every feature off therefore cannot lock an administrator out, and a test enforces this rule.
 
 The initial list follows the site's menu (`readiness`, `training.*`, `tests.*`, `import.*`, `data.export`…). Every feature starts `off`, except `data.export`. A new feature is added by a migration, opened as `admin` first, then switched to `beta` or `all`.
 
@@ -367,6 +402,7 @@ The initial list follows the site's menu (`readiness`, `training.*`, `tests.*`, 
 | `app_settings` | `A003` | Settings, with one JSON value per key (`consent_versions`…) |
 | `consents` | `A004` | History of agreements (append only) |
 | `features`, `feature_overrides` | `A005` | Feature flags and per-account overrides |
+| `beta_survey_responses` | `A006` | Beta survey answers, one row per user (+ `survey_version` setting) |
 | `api_schema_migrations` | migration runner | Applied API migrations, with their checksums |
 | `hrv_*`, `user_profiles`, `schema_migrations` | cardiolab | Health data and cardiolab's own migrations |
 
@@ -459,7 +495,7 @@ The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embe
 |---------|---------|
 | v0.1.0  | ✅ Project scaffold, `/health`, GitLab CI |
 | v0.2.0  | ✅ Authentication (JWT verification, `/me`), Docker image, Python 3.13 and uv |
-| v0.3.0  | **Accounts and beta** (in progress). Done: `/v1` prefix and API migrations, accounts and statuses, administration and audit, account deletion, move to Keycloak, consents, feature flags. To do: beta survey, registration periods and waiting list, e-mails |
+| v0.3.0  | **Accounts and beta** (in progress). Done: `/v1` prefix and API migrations, accounts and statuses, administration and audit, account deletion, move to Keycloak, consents, feature flags, beta survey. To do: registration periods and waiting list, e-mails |
 | v0.4.0  | **Profile and import**: `PUT /me/profile`, two-step file import (preview, then commit) using the cardiolab parsers and analyses, `/measurements`, raw file storage |
 | v0.5.0  | **Fitness**: readiness (today and history), baseline, monitoring, CSV export |
 | v0.6.0  | **Training**: workouts, training load (ATL/CTL/TSB), calendar, sports reference |

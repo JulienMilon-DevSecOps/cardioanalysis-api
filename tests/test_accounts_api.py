@@ -13,11 +13,11 @@ from fastapi import Depends, FastAPI, status
 from fastapi.testclient import TestClient
 
 from app import dependencies
-from app.dependencies import get_accounts, require_status
+from app.dependencies import get_accounts, get_beta_surveys, require_status
 from app.main import app
 from app.routers import auth as auth_router
 from app.services.accounts import Account, AccountStatus
-from tests.fakes import FakeAccountRepository, make_account
+from tests.fakes import FakeAccountRepository, FakeBetaSurveyRepository, make_account
 from tests.tokens import auth_headers
 
 _PROFILE = {"primary_protocol": "resting"}
@@ -143,6 +143,24 @@ class TestReadMe:
         assert response.json()["account"]["status"] == account_status
         assert response.json()["profile"] is None
 
+    def test_beta_survey_is_not_returned(
+        self, client: TestClient, accounts: FakeAccountRepository
+    ) -> None:
+        """The survey answers stay apart: /v1/me never returns them."""
+        user_id = _user(accounts, AccountStatus.APPROVED)
+        surveys = FakeBetaSurveyRepository()
+        surveys.save(user_id, "2026-12", {"source": "strava", "sports": ["trail"]})
+        app.dependency_overrides[get_beta_surveys] = lambda: surveys
+        try:
+            response = client.get("/v1/me", headers=_headers(user_id))
+        finally:
+            app.dependency_overrides.pop(get_beta_surveys, None)
+
+        body = response.json()
+        assert "beta_survey" not in body
+        assert "beta_survey" not in body["account"]
+        assert "strava" not in response.text
+
 
 class TestUpdateMe:
     """PATCH /v1/me (display name)."""
@@ -154,12 +172,12 @@ class TestUpdateMe:
         user_id = _user(accounts, AccountStatus.APPROVED)
 
         response = client.patch(
-            "/v1/me", headers=_headers(user_id), json={"display_name": "  Nana "}
+            "/v1/me", headers=_headers(user_id), json={"display_name": "  Alice "}
         )
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.json()["account"]["display_name"] == "Nana"
-        assert accounts.get(user_id).display_name == "Nana"
+        assert response.json()["account"]["display_name"] == "Alice"
+        assert accounts.get(user_id).display_name == "Alice"
 
     @pytest.mark.parametrize("name", ["", "   ", "x" * 51])
     def test_invalid_display_name_is_rejected(
@@ -182,7 +200,7 @@ class TestUpdateMe:
         user_id = _user(accounts, AccountStatus.PENDING)
 
         response = client.patch(
-            "/v1/me", headers=_headers(user_id), json={"display_name": "Nana"}
+            "/v1/me", headers=_headers(user_id), json={"display_name": "Alice"}
         )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
