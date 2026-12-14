@@ -89,6 +89,27 @@ Content of milestone **V-0.3.0** (in progress).
 * Tests: `tests/test_features.py` (rule, dependency, guard, routes, in-memory fakes) and
   `tests/test_features_integration.py` (seed, constraints, journal, overrides, cascade).
 
+### Added — Beta survey (#28)
+
+* **Migration `A006__beta_survey.sql`**: table `beta_survey_responses` (one row per user:
+  `survey_version`, `answers` JSON object, `submitted_at`, `updated_at`), deleted with the
+  account by `ON DELETE CASCADE`, and the `survey_version` setting (`2026-12`).
+* **Versioned questions** (`app/services/beta_survey.py`): one Pydantic model per survey
+  version (`2026-12`: source, sports, weekly hours, practice, sensors, HRV tracking,
+  goals — no health question). Every question is optional; answers are stable codes;
+  unknown questions or choices and broken rules (two goals at most, `none` alone,
+  free texts only with `other`…) are refused.
+* **`GET` / `PUT` / `DELETE /v1/me/beta-survey`** (pending, approved): version in force and
+  answers, create or replace (`submitted_at` kept), delete (idempotent). Errors: `422`
+  (answers, standard validation format, input not echoed), `422 survey_version_mismatch`,
+  `503 survey_unavailable`. Not gated by a feature (part of the sign-up). Collected after
+  the e-mail verification, at the first login (the account is `pending`).
+* **`GET /v1/admin/accounts/{user_id}`**: new field `beta_survey` (answers, or `null`);
+  not in the account list. `GET /v1/me` never returns the answers.
+* Tests: `tests/test_beta_survey.py` (rules, routes) and
+  `tests/test_beta_survey_integration.py` (setting, replace, one row, check constraint,
+  cascade); admin detail and `/v1/me` tests.
+
 ### Changed — Documentation
 
 * **README** reorganised: overview, architecture, authentication and authorization, local
