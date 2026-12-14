@@ -1,5 +1,6 @@
 """In-memory stand-ins shared by the unit tests (no database)."""
 
+import smtplib
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -28,6 +29,7 @@ from app.services.keycloak_admin import (
     AuthAdminUnavailableError,
     IdentityUser,
 )
+from app.services.mailer import Email, MailerUnavailableError
 
 
 def make_account(
@@ -276,9 +278,12 @@ class FakeAuthAdmin:
         enabled: bool = True,
         email_verified: bool = True,
         first_name: str | None = "Test",
+        email: str | None = None,
     ) -> None:
         """Add a Keycloak user."""
-        self.users[user_id] = IdentityUser(user_id, enabled, email_verified, first_name)
+        self.users[user_id] = IdentityUser(
+            user_id, enabled, email_verified, first_name, email
+        )
 
     def ensure_configured(self) -> None:
         """Refuse when not configured, like a missing client secret."""
@@ -306,6 +311,32 @@ class FakeAuthAdmin:
         """Record that the user's sessions were ended."""
         self._check()
         self.logged_out.append(user_id)
+
+
+class FakeMailer:
+    """Same interface as ``SmtpMailer``: e-mails kept in ``sent``.
+
+    ``configured=False`` behaves like a missing ``SMTP_HOST``; ``fail`` makes
+    ``send`` raise like an SMTP server refusing the message.
+    """
+
+    def __init__(self, *, configured: bool = True) -> None:
+        """Start without any e-mail."""
+        self.sent: list[Email] = []
+        self.configured = configured
+        self.fail = False
+
+    def ensure_configured(self) -> None:
+        """Refuse when not configured."""
+        if not self.configured:
+            raise MailerUnavailableError("not configured")
+
+    def send(self, email: Email) -> None:
+        """Keep the e-mail, or fail when ``self.fail`` is set."""
+        self.ensure_configured()
+        if self.fail:
+            raise smtplib.SMTPRecipientsRefused({email.to: (550, b"refused")})
+        self.sent.append(email)
 
 
 class FakeSettingsRepository:

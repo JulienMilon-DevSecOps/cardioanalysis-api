@@ -12,10 +12,10 @@ from dotenv import dotenv_values, load_dotenv
 from fastapi.testclient import TestClient
 
 from app.auth import dependency as auth_dependency
-from app.dependencies import get_auth_admin
+from app.dependencies import get_auth_admin, get_mailer
 from app.main import app
 from tests import tokens
-from tests.fakes import FakeAuthAdmin
+from tests.fakes import FakeAuthAdmin, FakeMailer
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -62,6 +62,20 @@ def identity_admin(request: pytest.FixtureRequest) -> Iterator[FakeAuthAdmin | N
     app.dependency_overrides[get_auth_admin] = lambda: fake
     yield fake
     app.dependency_overrides.pop(get_auth_admin, None)
+
+
+@pytest.fixture(autouse=True)
+def mailer() -> Iterator[FakeMailer]:
+    """Replace the SMTP mailer by an in-memory fake, for every test.
+
+    No test ever sends a real e-mail, whatever the SMTP settings of the local
+    .env (tests marked ``keycloak`` included). Sent e-mails are in
+    ``mailer.sent``.
+    """
+    fake = FakeMailer()
+    app.dependency_overrides[get_mailer] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_mailer, None)
 
 
 # ── Local stack identity/ (Postgres + Keycloak), started on demand ─────────────

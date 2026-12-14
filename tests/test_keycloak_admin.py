@@ -127,10 +127,13 @@ class TestRequests:
 class TestAnswers:
     """How Keycloak's answers are read."""
 
-    def test_get_user_reads_status_and_first_name(
+    def test_get_user_reads_status_first_name_and_email(
         self, monkeypatch: pytest.MonkeyPatch, client: KeycloakAdmin
     ) -> None:
-        """enabled, emailVerified and firstName are read; the email is not kept."""
+        """enabled, emailVerified, firstName and email are read.
+
+        The email is only used to send an e-mail at once: the API never stores it.
+        """
         body = {
             "id": _USER,
             "enabled": True,
@@ -147,7 +150,7 @@ class TestAnswers:
             False,
             "Bob",
         )
-        assert not hasattr(user, "email")
+        assert user.email == "bob@example.com"
 
     def test_unknown_user(
         self, monkeypatch: pytest.MonkeyPatch, client: KeycloakAdmin
