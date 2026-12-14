@@ -19,15 +19,18 @@ from app.dependencies import (
     get_accounts,
     get_audit_log,
     get_auth_admin,
+    get_beta_surveys,
     get_health_eraser,
     require_admin,
 )
 from app.routers.erasure import erase
 from app.schemas.admin import (
     AccountStatusValue,
+    AdminAccountDetail,
     AdminAccountPage,
     AdminAccountRecord,
     AdminAccountResponse,
+    AdminBetaSurvey,
     AuditPage,
     AuditRecord,
     BulkActionRequest,
@@ -44,6 +47,7 @@ from app.services.accounts import (
     OwnAccountError,
 )
 from app.services.audit import AuditRepository
+from app.services.beta_survey import BetaSurveyRepository
 from app.services.keycloak_admin import (
     AuthAdmin,
     AuthAdminError,
@@ -117,15 +121,29 @@ def list_accounts(
 
 @router.get("/accounts/{user_id}")
 def read_account(
-    user_id: UUID, admin: Admin, accounts: Accounts
-) -> AdminAccountResponse:
-    """Return one account."""
+    user_id: UUID,
+    admin: Admin,
+    accounts: Accounts,
+    surveys: Annotated[BetaSurveyRepository, Depends(get_beta_surveys)],
+) -> AdminAccountDetail:
+    """Return one account, with its answers to the beta survey."""
     account = accounts.get(str(user_id))
     if account is None:
         raise _error(
             status.HTTP_404_NOT_FOUND, "account_not_found", "No account for this user"
         )
-    return _detail(account)
+    survey = surveys.get(account.user_id)
+    return AdminAccountDetail(
+        **_detail(account).model_dump(),
+        beta_survey=AdminBetaSurvey(
+            version=survey.version,
+            answers=survey.answers,
+            submitted_at=survey.submitted_at,
+            updated_at=survey.updated_at,
+        )
+        if survey
+        else None,
+    )
 
 
 def _change_status(

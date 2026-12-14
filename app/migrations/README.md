@@ -8,15 +8,16 @@ not here: cardiolab ships and applies its own `V<nnn>` migrations.
 
 * **Name**: `A<nnn>__<description>.sql`, lowercase description with underscores
   (e.g. `A001__accounts.sql`). Numbers are unique and never reused.
-* **Privileged** migration (objects in the `auth` schema, e.g. a trigger on
-  `auth.users`): `A<nnn>__<description>.privileged.sql`. It is applied only by
-  `python -m app.migrate --privileged`, with an administrator role, never by the
-  application role. Both kinds share the same numbering: a run stops at the first
+* **Privileged** migration (objects the application role cannot create, e.g. in
+  another schema or needing an extension): `A<nnn>__<description>.privileged.sql`.
+  It is applied only by `python -m app.migrate --privileged`, with an
+  administrator role, never by the application role. Both kinds share the same numbering: a run stops at the first
   pending migration of the other kind, so the order is always kept.
 * **Never edit** a migration once applied anywhere: its checksum is recorded and
   the next run stops. Write a new migration instead.
 * Objects without a schema are created in the application schema (`DB_SCHEMA`,
-  default `cardioanalysis`); always qualify objects of other schemas (`auth.users`).
+  default `cardioanalysis`); always qualify objects of other schemas
+  (`other_schema.table`).
 * One migration = one transaction: no `BEGIN` / `COMMIT` in the file, and no
   statement that cannot run in a transaction (`CREATE INDEX CONCURRENTLY`,
   `VACUUM`).

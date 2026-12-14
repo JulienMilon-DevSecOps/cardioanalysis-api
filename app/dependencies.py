@@ -12,8 +12,8 @@ account read from the database. Order of the chain::
     require_feature() → + approved and feature on      (403 account_<status>,
                                                          feature_disabled)
 
-Administration routes and the GDPR routes (/v1/me, consents, account
-deletion) never use require_feature: switching features off can never lock an
+Administration routes and the account / GDPR routes (/v1/me, consents, beta
+survey, account deletion) never use require_feature: switching features off can never lock an
 administrator or a user out of them (checked by tests/test_features.py).
 
 One database connection per request (``get_db``), shared by the repositories.
@@ -39,6 +39,7 @@ from app.services.accounts import (
     AccountStatus,
 )
 from app.services.audit import AuditRepository
+from app.services.beta_survey import BetaSurveyRepository
 from app.services.consents import ConsentRepository
 from app.services.db import erase_health_data, get_connection
 from app.services.features import FeatureRepository, is_enabled
@@ -97,6 +98,13 @@ def get_accounts(conn: Annotated[object, Depends(get_db)]) -> AccountRepository:
 def get_audit_log(conn: Annotated[object, Depends(get_db)]) -> AuditRepository:
     """Provide an ``AuditRepository`` on the request's connection."""
     return AuditRepository(conn)
+
+
+def get_beta_surveys(
+    conn: Annotated[object, Depends(get_db)],
+) -> BetaSurveyRepository:
+    """Provide a ``BetaSurveyRepository`` on the request's connection."""
+    return BetaSurveyRepository(conn)
 
 
 def get_consents(conn: Annotated[object, Depends(get_db)]) -> ConsentRepository:
