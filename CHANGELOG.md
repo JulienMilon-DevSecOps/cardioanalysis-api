@@ -68,6 +68,33 @@ Content of milestone **V-0.3.0** (in progress).
 * Tests: `tests/test_consents.py` (rules and routes, in-memory fakes) and
   `tests/test_consents_integration.py` (append only, trigger, order, cascade).
 
+### Added — Features (#23)
+
+* **Migration `A005__features.sql`**: tables `features` (key, label, state `off` / `admin` /
+  `beta` / `all`, `requires`, `locked`) and `feature_overrides` (per-account `enabled`,
+  deleted with the account or the feature by `ON DELETE CASCADE`). Seeded with the site's
+  menu, every feature `off` except **`data.export`** (`all`, locked). A database constraint
+  keeps a locked feature `all`.
+* **Access rule** (`app/services/features.py`, `is_enabled`): locked → open; account not
+  approved → closed; per-account override → wins; `admin` → administrators only; `beta` and
+  `all` → every approved account. An unknown key counts as `off`.
+* **`require_feature(key)`** dependency (`app/dependencies.py`) for business routes:
+  `403 feature_disabled` when the feature is closed for the account. A test checks that no
+  administration or account / GDPR route depends on a feature.
+* **`GET /v1/me/features`** (approved): features the user can use, with a `beta` badge.
+* **`/v1/admin/features`**: list (states and overrides), `PUT /{key}` (state),
+  `PUT` / `DELETE /{key}/overrides/{user_id}`. Errors: `404 feature_not_found`,
+  `404 account_not_found`, `409 feature_locked`. Every change is journaled in the same
+  transaction (`feature.update`, `feature.override.set`, `feature.override.delete`).
+* Tests: `tests/test_features.py` (rule, dependency, guard, routes, in-memory fakes) and
+  `tests/test_features_integration.py` (seed, constraints, journal, overrides, cascade).
+
+### Changed — Documentation
+
+* **README** reorganised: overview, architecture, authentication and authorization, local
+  setup, configuration, API reference (with features), migrations, tests, CI/CD. The Docker
+  example maps port `8001` (Keycloak uses `8080` locally).
+
 ### Changed — Tests
 
 * **`tests/tokens.py`**: throwaway RSA key pair, fake JWKS client and Keycloak-shaped token
