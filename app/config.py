@@ -39,6 +39,26 @@ KEYCLOAK_ADMIN_CLIENT_ID: str = os.getenv(
 )
 KEYCLOAK_ADMIN_CLIENT_SECRET: str = os.getenv("KEYCLOAK_ADMIN_CLIENT_SECRET", "")
 
+# E-mails envoyés par l'API (voir app/services/mailer.py) : compte ouvert,
+# demande refusée, nouvelle demande (administrateur), liste d'attente.
+# SMTP_HOST vide → aucun e-mail n'est envoyé (développement, tests).
+# SMTP_SECURITY : ssl (port 465), starttls (port 587) ou none (Mailpit local,
+# sans mot de passe : un mot de passe sur une connexion en clair est refusé).
+SMTP_HOST: str = os.getenv("SMTP_HOST", "")
+SMTP_PORT: int = int(os.getenv("SMTP_PORT", "465"))
+SMTP_SECURITY: str = os.getenv("SMTP_SECURITY", "ssl").lower()
+SMTP_USER: str = os.getenv("SMTP_USER", "")
+SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+# Expéditeur (adresse du compte SMTP) et nom affiché
+SMTP_SENDER: str = os.getenv("SMTP_SENDER", "")
+SMTP_SENDER_NAME: str = os.getenv("SMTP_SENDER_NAME", "cardioanalysis")
+# Adresse de réponse (les réponses ne vont pas dans la boîte d'envoi)
+MAIL_REPLY_TO: str = os.getenv("MAIL_REPLY_TO", "")
+# Destinataire des notifications « nouvelle demande » (vide → aucune)
+MAIL_ADMIN_TO: str = os.getenv("MAIL_ADMIN_TO", "")
+# Adresse publique du site, pour les liens des e-mails (vide → pas de lien)
+APP_URL: str = os.getenv("APP_URL", "").rstrip("/")
+
 # PostgreSQL — connexion applicative (voir app/services/db.py).
 DB_HOST: str = os.getenv("DB_HOST", "")
 DB_PORT: int = int(os.getenv("DB_PORT", "5432"))
