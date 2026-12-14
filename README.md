@@ -49,6 +49,7 @@ Available today (v0.3.0, in progress):
 - **Account deletion** (right to erasure).
 - **Consents**, dated and versioned.
 - **Beta survey**: optional and kept apart from the account.
+- **E-mails**: account opened, request not accepted, new request for the administrator.
 - **Feature flags**.
 
 The HRV endpoints (import, measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
@@ -105,6 +106,9 @@ cardioanalysis-api/
 │   │   ├── accounts.py       #   accounts table, status transitions
 │   │   ├── first_login.py    #   Account created at the first call (checked with Keycloak)
 │   │   ├── keycloak_admin.py #   Keycloak admin API client (service account)
+│   │   ├── mailer.py         #   SMTP sending (ssl / starttls / none)
+│   │   ├── mail_templates.py #   Content of the e-mails (French)
+│   │   ├── notifications.py  #   Which e-mail after which action
 │   │   ├── account_deletion.py # Erasure: cardiolab data, account, Keycloak user
 │   │   ├── audit.py          #   Administration journal
 │   │   ├── consents.py       #   Consent rules and history
@@ -225,6 +229,12 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `KEYCLOAK_AUDIENCE` | Audience the access tokens must carry | `cardioanalysis-api` |
 | `KEYCLOAK_ADMIN_CLIENT_ID`, `KEYCLOAK_ADMIN_CLIENT_SECRET` | The API's service account (`client_credentials`, `manage-users` role only). The secret is never logged or returned. If it is empty, first calls, deletions and suspensions answer `503 auth_admin_unavailable` | `cardioanalysis-admin`, — |
 | `DB_HOST_TEST`, `DB_PORT_TEST`, `DB_NAME_TEST`, `DB_USER_TEST`, `DB_PASSWORD_TEST`, `DB_SCHEMA_TEST` | Database for the integration tests. Never point it at a real database | — |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` | SMTP server of the API's e-mails (see [E-mails](#e-mails)). `SMTP_SECURITY`: `ssl` (port 465), `starttls` (587) or `none` (local Mailpit only, no password). Empty host → no e-mail is sent | `smtp.example.com`, `465`, `ssl` |
+| `SMTP_USER`, `SMTP_PASSWORD` | SMTP account. The password is never logged; it is refused over `none` | —, — |
+| `SMTP_SENDER`, `SMTP_SENDER_NAME` | Sender address and display name | `no-reply@example.com`, `cardioanalysis` |
+| `MAIL_REPLY_TO` | Where replies go (a mailbox someone reads) | `contact@example.com` |
+| `MAIL_ADMIN_TO` | Recipient of the « new request » notification; empty → none | `admin@example.com` |
+| `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
 | `ENV_FILE` | Env file to load instead of `.env` | `.env` |
 | `IDENTITY_DIR`, `IDENTITY_ENV_FILE` | Local Docker Compose stack (Postgres + Keycloak) that the tests start. The folder is relative to the project root; the env file is relative to that folder | `../cardioanalysis-supabase-local-nas/identity`, `.env` |
 
@@ -324,6 +334,22 @@ Each step does nothing when its data is already gone, so the call is safe to rep
 - **If step 3 fails**, the route answers `502 auth_deletion_failed`. Calling again finishes the job: `DELETE /v1/me` only needs a valid token, not an account.
 - **The only approved administrator** cannot be deleted (`409 last_admin`).
 - **A token issued before the deletion** stays valid until it expires, but every route answers `403 account_missing`, because the first-call check refuses to recreate the account.
+
+### E-mails
+
+Keycloak sends the identity e-mails (address verification, forgotten password). The API sends the others, after the response (FastAPI background tasks):
+
+| When | E-mail (French) | To |
+|---|---|---|
+| An administrator approves an account (single or bulk) | « Votre compte cardioanalysis est ouvert » | the user |
+| An administrator rejects an account (single or bulk) | « Votre demande d'accès à la bêta » | the user |
+| A new `pending` account is created at its first call | « Nouvelle demande d'accès à la bêta : <name> » | `MAIL_ADMIN_TO` |
+
+- **The address is never stored.** The user's address is read from Keycloak at the moment of sending.
+- **One e-mail per recipient.** Each one has a text part and an HTML part, a `Reply-To` (`MAIL_REPLY_TO`) and `Auto-Submitted: auto-generated`.
+- **A failed e-mail never cancels the action.** It is logged with its kind and error type only: no address, no user id.
+- **Without SMTP settings, nothing is sent.** Tests always use an in-memory fake mailer.
+- **Local development.** The local stack's Mailpit catches every e-mail (`SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`, `SMTP_SECURITY=none`); read them on `http://localhost:8025`.
 
 ### Consents
 
@@ -495,7 +521,7 @@ The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embe
 |---------|---------|
 | v0.1.0  | ✅ Project scaffold, `/health`, GitLab CI |
 | v0.2.0  | ✅ Authentication (JWT verification, `/me`), Docker image, Python 3.13 and uv |
-| v0.3.0  | **Accounts and beta** (in progress). Done: `/v1` prefix and API migrations, accounts and statuses, administration and audit, account deletion, move to Keycloak, consents, feature flags, beta survey. To do: registration periods and waiting list, e-mails |
+| v0.3.0  | **Accounts and beta** (in progress). Done: `/v1` prefix and API migrations, accounts and statuses, administration and audit, account deletion, move to Keycloak, consents, feature flags, beta survey, e-mails. To do: registration periods and waiting list |
 | v0.4.0  | **Profile and import**: `PUT /me/profile`, two-step file import (preview, then commit) using the cardiolab parsers and analyses, `/measurements`, raw file storage |
 | v0.5.0  | **Fitness**: readiness (today and history), baseline, monitoring, CSV export |
 | v0.6.0  | **Training**: workouts, training load (ATL/CTL/TSB), calendar, sports reference |
