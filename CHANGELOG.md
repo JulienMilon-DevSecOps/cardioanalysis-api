@@ -70,6 +70,11 @@ Content of milestone **V-0.3.0** (in progress).
   Supabase's `db` + `supavisor`), and Keycloak too for `-m keycloak`; stops only what it
   started. `IDENTITY_DIR` / `IDENTITY_ENV_FILE` replace `SUPABASE_DIR` / `SUPABASE_ENV_FILE`.
 
+### Removed — Supabase stack (K5)
+
+* **`example/auth/`**: the self-hosted Supabase stack added in 0.2.0 is removed, now that
+  data and accounts run on PostgreSQL + Keycloak in every environment.
+
 ## [0.2.0] - 2026-11-03
 
 Content of milestone **V-0.2.0**: authentication with a self-hosted Supabase.

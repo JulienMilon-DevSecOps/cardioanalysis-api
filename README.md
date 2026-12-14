@@ -155,7 +155,6 @@ cardioanalysis-api/
 │       ├── account_deletion.py  # Erasure: cardiolab data, account, Keycloak user
 │       └── migrations.py    # Migration discovery and runner
 ├── tests/                   # Unit tests + integration tests (marker "integration")
-├── example/auth/            # Former self-hosted Supabase stack (removed once the move to Keycloak is complete)
 ├── Dockerfile               # Production image (multi-stage, non-root)
 ├── .dockerignore
 ├── .gitlab-ci.yml           # Centralised pipeline (component python-fastapi)
