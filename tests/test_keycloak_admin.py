@@ -135,8 +135,8 @@ class TestAnswers:
             "id": _USER,
             "enabled": True,
             "emailVerified": False,
-            "firstName": "Juju",
-            "email": "juju@example.com",
+            "firstName": "Bob",
+            "email": "bob@example.com",
         }
         _install(monkeypatch, FakeKeycloak(json.dumps(body).encode()))
         user = client.get_user(_USER)
@@ -145,7 +145,7 @@ class TestAnswers:
             _USER,
             True,
             False,
-            "Juju",
+            "Bob",
         )
         assert not hasattr(user, "email")
 

@@ -59,13 +59,13 @@ class TestFirstCall:
     ) -> None:
         """First call: 200, pending account named after the first name, journaled."""
         user = str(uuid.uuid4())
-        identity_admin.add(user, first_name="Nana")
+        identity_admin.add(user, first_name="Alice")
 
         response = _me(client, user)
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["account"]["status"] == "pending"
-        assert response.json()["account"]["display_name"] == "Nana"
+        assert response.json()["account"]["display_name"] == "Alice"
         assert accounts.accounts[user].status is AccountStatus.PENDING
         assert accounts.audit_sources == ["first_login"]
 
@@ -191,7 +191,7 @@ class TestRace:
 @pytest.mark.parametrize(
     ("first_name", "expected"),
     [
-        ("Juju", "Juju"),
+        ("Bob", "Bob"),
         ("  Marie   Claire ", "Marie Claire"),
         ("x" * 80, "x" * 50),
         ("", DEFAULT_DISPLAY_NAME),
