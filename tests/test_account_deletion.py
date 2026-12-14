@@ -298,7 +298,7 @@ class TestAdminDelete:
         assert entry.target == user
         assert entry.details == {"by": "admin", "account": True, "health_rows": 4}
 
-    def test_supabase_user_without_account(
+    def test_keycloak_user_without_account(
         self, client: TestClient, world: World, admin: str
     ) -> None:
         """A Keycloak user without account can be erased."""
