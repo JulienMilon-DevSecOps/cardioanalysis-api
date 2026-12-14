@@ -143,6 +143,7 @@ cardioanalysis-api/
 │   ├── routers/             # HTTP endpoints — no business logic
 │   │   ├── health.py        # GET /health
 │   │   ├── auth.py          # /v1/me (read, update, onboarding, delete)
+│   │   ├── consents.py      # /v1/me/consents (agreements, history)
 │   │   ├── admin.py         # /v1/admin (accounts, status changes, deletion, journal)
 │   │   └── erasure.py       # Account deletion shared by both, errors → HTTP
 │   ├── schemas/             # Pydantic models — request/response contracts
@@ -150,6 +151,8 @@ cardioanalysis-api/
 │       ├── db.py            # PostgreSQL access, get_repository(), get_connection()
 │       ├── accounts.py      # accounts table, status transitions (AccountRepository)
 │       ├── audit.py         # audit_log table (administration journal)
+│       ├── consents.py      # consents table: rules of a change, current state
+│       ├── settings.py      # app_settings table (versions of the consent documents…)
 │       ├── first_login.py   # Account created at the first call (checked with Keycloak)
 │       ├── keycloak_admin.py # Keycloak admin API client (service account)
 │       ├── account_deletion.py  # Erasure: cardiolab data, account, Keycloak user
@@ -174,6 +177,8 @@ Planned modules are listed in the [Roadmap](#roadmap).
 | PATCH  | `/v1/me`                     | approved       | Change the display name (`{"display_name": "..."}`, 1–50 characters). Email and password are changed through Keycloak |
 | POST   | `/v1/me/onboarding/complete` | approved       | Record that the welcome screens were seen (all devices) → `204` |
 | DELETE | `/v1/me`                     | any (a valid token is enough) | Delete the account, all its data and the login (see [Account deletion](#account-deletion)) → `204` |
+| GET    | `/v1/me/consents`            | any            | Current state of every agreement and full history (see [Consents](#consents)) |
+| POST   | `/v1/me/consents`            | pending, approved | Agree to or withdraw one document: `{"type": "newsletter", "granted": true, "version": "2026-12"}` → new state |
 
 Business routes are versioned under `/v1`; `/health` stays at the root (Docker healthcheck, monitoring).
 
@@ -189,12 +194,15 @@ Protected routes expect `Authorization: Bearer <access token>`, the token being 
 | Account not found (`/v1/admin`) | 404 | `account_not_found` |
 | Status change not allowed, or on one's own account (`/v1/admin`) | 409 | `invalid_transition` (+ `current_status`), `own_account` |
 | Deleting the only approved administrator | 409 | `last_admin` |
+| Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
+| Consent for a document version that is not in force | 422 | `consent_version_mismatch` |
 | Invalid body or parameter | 422 | — |
 | Data deleted but not the Keycloak user: call again | 502 | `auth_deletion_failed` |
 | Keycloak's admin API unreachable or not configured (`KEYCLOAK_ADMIN_CLIENT_SECRET`) | 503 | `auth_admin_unavailable` |
+| Versions of the consent documents not configured (`app_settings`) | 503 | `consent_versions_unavailable` |
 | Database unreachable | 503 | — |
 
-403, 404, 409, 502 and `auth_admin_unavailable` responses are `{"detail": {"code": "...", "message": "..."}}`: the front branches on `detail.code`.
+403, 404, 409, 502, `consent_version_mismatch` and 503 responses with a code are `{"detail": {"code": "...", "message": "..."}}`: the front branches on `detail.code`.
 
 ### Administration
 
@@ -224,10 +232,22 @@ pending ──approve──► approved ──suspend──► suspended
 Right to erasure (GDPR art. 17): `DELETE /v1/me` (the user) and `DELETE /v1/admin/accounts/{user_id}` (an administrator) delete, in this order:
 
 1. all the user's cardiolab data (measurements, sessions, HRV profile), in one transaction (`HRVRepository.delete_user_data`, cardiolab ≥ 0.6.0);
-2. the `accounts` row, with an `account.delete` journal entry in the same transaction (`by`: `self` or `admin`, whether an account existed, number of health rows deleted; no name, no email);
+2. the `accounts` row and, with it, the user's consents (`ON DELETE CASCADE`), with an `account.delete` journal entry in the same transaction (`by`: `self` or `admin`, whether an account existed, number of health rows deleted; no name, no email);
 3. the Keycloak user, through the admin API (service account `KEYCLOAK_ADMIN_CLIENT_*`): their login and sessions disappear.
 
 Each step does nothing when its data is already gone, so the call is safe to repeat. If step 3 fails, the route answers `502 auth_deletion_failed`: the data is already deleted and calling again finishes the job (the user's token is still valid, `DELETE /v1/me` only needs a valid token, not an account). The only approved administrator cannot be deleted (`409 last_admin`). A token issued before the deletion stays cryptographically valid until it expires (5 minutes at most), but every other route answers `403 account_missing`: Keycloak no longer knows the user, so the first-call check refuses to recreate the account.
+
+### Consents
+
+Agreements are dated and versioned (GDPR art. 7.1: proof of consent), in the `consents` table (migration `A004`). Five documents: `age_18`, `terms`, `health_data` (**required**) and `contact`, `newsletter` (optional).
+
+* **Append only**: each change adds a row (`version`, `granted`, `recorded_at` = server time, `source`: `signup`, `profile` or `reconsent`); rows are never updated (a database trigger refuses it). The current state of a document is its latest row; `GET` lists every document, `granted: null` when never answered.
+* **Version in force**: the `consent_versions` setting (table `app_settings`, migration `A003`) gives the version of each document. Only that version can be agreed to (otherwise `422 consent_version_mismatch`), so a page showing an old text cannot record an agreement to it. When a document gets a new version, earlier answers show `up_to_date: false`; agreeing again is recorded as a `reconsent`.
+* **Withdrawal**: `contact` and `newsletter` can be withdrawn at any time, without effect on the account. Withdrawing a required agreement is answered by `409 use_account_deletion`: the service cannot be used without it, so the front offers the account deletion, which also erases the consents.
+* Repeating the current state (same answer, same version) writes nothing.
+* Rejected and suspended accounts can read their agreements, not change them.
+
+Until the admin settings route exists, a document version is changed in SQL, for instance `UPDATE cardioanalysis.app_settings SET value = jsonb_set(value, '{terms}', '"2027-03"'), updated_at = now() WHERE key = 'consent_versions';`.
 
 Planned endpoints are listed in the [Roadmap](#roadmap).
 

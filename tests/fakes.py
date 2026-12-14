@@ -14,6 +14,7 @@ from app.services.accounts import (
     next_status,
 )
 from app.services.audit import AuditEntry
+from app.services.consents import ConsentRecord, ConsentType, decide
 from app.services.keycloak_admin import (
     AuthAdminError,
     AuthAdminUnavailableError,
@@ -297,3 +298,57 @@ class FakeAuthAdmin:
         """Record that the user's sessions were ended."""
         self._check()
         self.logged_out.append(user_id)
+
+
+class FakeSettingsRepository:
+    """Same interface as ``SettingsRepository``, backed by a dict."""
+
+    def __init__(self, **values: object) -> None:
+        """Start with the given settings."""
+        self.values = dict(values)
+
+    def get(self, key: str) -> object | None:
+        """Return the value of ``key``, or ``None``."""
+        return self.values.get(key)
+
+
+class FakeConsentRepository:
+    """Same interface as ``ConsentRepository``: rows kept per user, newest first.
+
+    Changes go through the real rules (``decide``).
+    """
+
+    def __init__(self) -> None:
+        """Start without any row."""
+        self.rows: dict[str, list[ConsentRecord]] = {}
+
+    def history(self, user_id: str) -> list[ConsentRecord]:
+        """Return the user's rows, newest first."""
+        return list(self.rows.get(user_id, []))
+
+    def record(
+        self,
+        user_id: str,
+        consent_type: ConsentType,
+        *,
+        granted: bool,
+        version: str,
+        current_version: str,
+    ) -> bool:
+        """Apply the real rules; add a row when something changes."""
+        rows = self.rows.setdefault(user_id, [])
+        last = next((r for r in rows if r.consent_type == consent_type), None)
+        source = decide(
+            consent_type,
+            granted=granted,
+            version=version,
+            current_version=current_version,
+            last=last,
+        )
+        if source is None:
+            return False
+        rows.insert(
+            0,
+            ConsentRecord(consent_type, version, granted, source, datetime.now(UTC)),
+        )
+        return True
