@@ -15,6 +15,13 @@ from app.services.accounts import (
 )
 from app.services.audit import AuditEntry
 from app.services.consents import ConsentRecord, ConsentType, decide
+from app.services.features import (
+    Feature,
+    FeatureLockedError,
+    FeatureNotFoundError,
+    FeatureOverride,
+    FeatureState,
+)
 from app.services.keycloak_admin import (
     AuthAdminError,
     AuthAdminUnavailableError,
@@ -352,3 +359,118 @@ class FakeConsentRepository:
             ConsentRecord(consent_type, version, granted, source, datetime.now(UTC)),
         )
         return True
+
+
+def make_feature(
+    key: str,
+    state: FeatureState = FeatureState.OFF,
+    *,
+    locked: bool = False,
+    label: str = "Test",
+) -> Feature:
+    """Build a feature as the database would return it."""
+    return Feature(
+        key=key,
+        label=label,
+        state=state,
+        requires=None,
+        locked=locked,
+        updated_at=datetime(2026, 12, 14, tzinfo=UTC),
+    )
+
+
+class FakeFeatureRepository:
+    """Same interface as ``FeatureRepository``, backed by dicts.
+
+    Overrides need an account in ``accounts`` (a ``FakeAccountRepository``);
+    changes are journaled in ``journal`` like the real repository.
+    """
+
+    def __init__(
+        self,
+        *features: Feature,
+        accounts: FakeAccountRepository | None = None,
+        journal: FakeAuditRepository | None = None,
+    ) -> None:
+        """Start with the given features and no override."""
+        self.features = {f.key: f for f in features}
+        self.overrides: dict[tuple[str, str], bool] = {}
+        self.accounts = accounts or FakeAccountRepository()
+        self.journal = journal or FakeAuditRepository()
+
+    def get(self, key: str) -> Feature | None:
+        """Return the feature, or ``None``."""
+        return self.features.get(key)
+
+    def list_features(self) -> list[Feature]:
+        """Return every feature, by key."""
+        return [self.features[k] for k in sorted(self.features)]
+
+    def list_overrides(self) -> list[FeatureOverride]:
+        """Return every override, by feature then user."""
+        return [
+            FeatureOverride(user, key, enabled)
+            for (user, key), enabled in sorted(
+                self.overrides.items(), key=lambda item: (item[0][1], item[0][0])
+            )
+        ]
+
+    def overrides_for(self, user_id: str) -> dict[str, bool]:
+        """Return the user's overrides, by feature key."""
+        return {k: e for (u, k), e in self.overrides.items() if u == user_id}
+
+    def access(self, key: str, user_id: str) -> tuple[Feature | None, bool | None]:
+        """Return the feature and the user's override."""
+        feature = self.features.get(key)
+        if feature is None:
+            return None, None
+        return feature, self.overrides.get((user_id, key))
+
+    def set_state(self, key: str, state: FeatureState, *, actor_id: str) -> Feature:
+        """Change the state like the real repository."""
+        feature = self.features.get(key)
+        if feature is None:
+            raise FeatureNotFoundError(key)
+        if feature.locked and state is not FeatureState.ALL:
+            raise FeatureLockedError(key)
+        if feature.state is not state:
+            self.features[key] = replace(feature, state=state)
+            self.journal.add(
+                actor_id=actor_id,
+                action="feature.update",
+                target=key,
+                details={"from": str(feature.state), "to": str(state)},
+            )
+        return self.features[key]
+
+    def set_override(
+        self, key: str, user_id: str, *, enabled: bool, actor_id: str
+    ) -> FeatureOverride:
+        """Create or replace an override like the real repository."""
+        feature = self.features.get(key)
+        if feature is None:
+            raise FeatureNotFoundError(key)
+        if feature.locked:
+            raise FeatureLockedError(key)
+        if self.accounts.get(user_id) is None:
+            raise AccountNotFoundError(user_id)
+        self.overrides[(user_id, key)] = enabled
+        self.journal.add(
+            actor_id=actor_id,
+            action="feature.override.set",
+            target=user_id,
+            details={"feature": key, "enabled": enabled},
+        )
+        return FeatureOverride(user_id, key, enabled)
+
+    def delete_override(self, key: str, user_id: str, *, actor_id: str) -> bool:
+        """Remove an override; journal only an actual removal."""
+        deleted = self.overrides.pop((user_id, key), None) is not None
+        if deleted:
+            self.journal.add(
+                actor_id=actor_id,
+                action="feature.override.delete",
+                target=user_id,
+                details={"feature": key},
+            )
+        return deleted

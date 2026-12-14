@@ -9,6 +9,12 @@ account read from the database. Order of the chain::
                                           503 auth_admin_unavailable)
     require_status()  → + allowed statuses            (403 account_<status>)
     require_admin     → + approved and role admin     (403 account_<status>, admin_only)
+    require_feature() → + approved and feature on      (403 account_<status>,
+                                                         feature_disabled)
+
+Administration routes and the GDPR routes (/v1/me, consents, account
+deletion) never use require_feature: switching features off can never lock an
+administrator or a user out of them (checked by tests/test_features.py).
 
 One database connection per request (``get_db``), shared by the repositories.
 
@@ -16,6 +22,7 @@ Errors are returned as ``{"detail": {"code": "...", "message": "..."}}`` so
 that the front can branch on ``detail.code``.
 """
 
+import logging
 import uuid
 from collections.abc import Callable, Iterator
 from typing import Annotated
@@ -34,6 +41,7 @@ from app.services.accounts import (
 from app.services.audit import AuditRepository
 from app.services.consents import ConsentRepository
 from app.services.db import erase_health_data, get_connection
+from app.services.features import FeatureRepository, is_enabled
 from app.services.first_login import IdentityRefusedError, account_on_first_login
 from app.services.keycloak_admin import (
     AuthAdmin,
@@ -42,6 +50,8 @@ from app.services.keycloak_admin import (
     shared_keycloak_admin,
 )
 from app.services.settings import SettingsRepository
+
+logger = logging.getLogger(__name__)
 
 _STATUS_MESSAGES = {
     AccountStatus.PENDING: "Your account is waiting for approval",
@@ -92,6 +102,11 @@ def get_audit_log(conn: Annotated[object, Depends(get_db)]) -> AuditRepository:
 def get_consents(conn: Annotated[object, Depends(get_db)]) -> ConsentRepository:
     """Provide a ``ConsentRepository`` on the request's connection."""
     return ConsentRepository(conn)
+
+
+def get_features(conn: Annotated[object, Depends(get_db)]) -> FeatureRepository:
+    """Provide a ``FeatureRepository`` on the request's connection."""
+    return FeatureRepository(conn)
 
 
 def get_settings(conn: Annotated[object, Depends(get_db)]) -> SettingsRepository:
@@ -209,3 +224,34 @@ def require_admin(account: Annotated[Account, Depends(get_account)]) -> Account:
     if account.role is not AccountRole.ADMIN:
         raise forbidden("admin_only", "Reserved to administrators")
     return account
+
+
+def require_feature(key: str) -> Callable[..., Account]:
+    """Build a dependency that only lets approved accounts with ``key`` on through.
+
+    Usage: ``account: Annotated[Account, Depends(require_feature("tests.vo2max"))]``.
+    The state is read on every request: switching a feature off applies at
+    once. An unknown key counts as off (and is logged: a typo in a route).
+    Never use it on administration or GDPR routes.
+
+    Raises:
+        HTTPException: 403 ``account_<status>`` if the account is not
+            approved, 403 ``feature_disabled`` if the feature is off for it.
+
+    """
+    approved = require_status(AccountStatus.APPROVED)
+
+    def dependency(
+        account: Annotated[Account, Depends(approved)],
+        features: Annotated[FeatureRepository, Depends(get_features)],
+    ) -> Account:
+        feature, override = features.access(key, account.user_id)
+        if feature is None:
+            logger.warning("Unknown feature key %r: route closed", key)
+        if not is_enabled(feature, account, override):
+            raise forbidden("feature_disabled", "This feature is not available")
+        return account
+
+    # Lets tests find which routes depend on a feature
+    dependency.feature_key = key  # type: ignore[attr-defined]
+    return dependency
