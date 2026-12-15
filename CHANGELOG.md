@@ -160,6 +160,33 @@ Content of milestone **V-0.3.0** (in progress).
   `tests/test_registration_integration.py` (setting and journal, cap, eight concurrent first
   calls for three places). Unit tests start with registration open (`tests/conftest.py`).
 
+### Added — Waiting list `/v1/public/waitlist` (#24)
+
+* **Migration `A008`**: `waitlist` table (`email` primary key, stored in lower case,
+  `consent_at`, `notified_at` = sending in progress). No link to an account.
+* **`POST /v1/public/waitlist`** (no token, public rate limit): `{"email", "consent": true}`
+  while registration is closed or full → **`202 {"status": "accepted"}`, the same answer
+  for a new or an already listed address** (no enumeration; asking again renews the
+  consent). Registration open → `409 registration_open`. `consent` missing or not `true`,
+  or an invalid address → `422`. List full (`WAITLIST_MAX_ENTRIES`, default 10000) → same
+  answer, address not added (logged without it).
+* **`GET /v1/admin/waitlist`**: count, retention and export of the addresses.
+  **`DELETE /v1/admin/waitlist/{email}`**: deletion on request (`waitlist.delete`).
+* **`POST /v1/admin/waitlist/notify`**: only while registration is open (otherwise
+  `409 registration_closed` / `registration_full`), and with SMTP configured (otherwise
+  `503 mailer_unavailable`). The addresses are claimed in one transaction and journaled as a
+  count (`waitlist.notify`); after the response, « Les inscriptions à la bêta cardioanalysis
+  sont ouvertes » is sent to each, and each address is **deleted once its e-mail has left**.
+  Failed addresses stay for the next notify; a claim interrupted by a crash is retried
+  after an hour.
+* **Retention**: an address never notified is deleted after `WAITLIST_RETENTION_DAYS`
+  (default 365), purged whenever the list is read or written. No address in the logs or
+  the journal.
+* Tests: `tests/test_waitlist.py` (address check, same answer, consent, rate limit,
+  administration, notify and failures, logs without addresses),
+  `tests/test_waitlist_integration.py` (renewal, CHECK, cap, retention, claims, deletion
+  after sending with the mailer mocked).
+
 ### Changed — Documentation
 
 * **README** reorganised: overview, architecture, authentication and authorization, local
