@@ -203,9 +203,14 @@ class TestTemplates:
         assert "https://example.com" in with_link.text
         assert "href" not in without.html
 
-    def test_subject_stays_on_one_line(self) -> None:
+    @pytest.mark.parametrize(
+        "template",
+        [mail_templates.new_request, mail_templates.account_opened_automatically],
+        ids=["new-request", "opened-automatically"],
+    )
+    def test_subject_stays_on_one_line(self, template) -> None:
         """A display name never breaks the Subject header."""
-        content = mail_templates.new_request("Alice\nBcc: x@example.com")
+        content = template("Alice\nBcc: x@example.com")
 
         assert "\n" not in content.subject
         message = build_message(
@@ -214,15 +219,26 @@ class TestTemplates:
         )
         assert message["Bcc"] is None
 
+    def test_admin_notice_escapes_the_display_name(self) -> None:
+        """The automatic-approval notice cannot inject HTML either."""
+        content = mail_templates.account_opened_automatically("<b>Alice</b>")
+
+        assert "<b>Alice</b>" not in content.html
+        assert "&lt;b&gt;Alice&lt;/b&gt;" in content.html
+
     @pytest.mark.parametrize(
         ("content", "words"),
         [
             (mail_templates.account_approved("Alice"), "compte est ouvert"),
             (mail_templates.account_rejected("Alice"), "pas été retenue"),
             (mail_templates.new_request("Alice"), "rejoindre la bêta"),
+            (
+                mail_templates.account_opened_automatically("Alice"),
+                "validation automatique",
+            ),
             (mail_templates.registration_reopened(), "effacée"),
         ],
-        ids=["approved", "rejected", "new-request", "reopened"],
+        ids=["approved", "rejected", "new-request", "opened-automatically", "reopened"],
     )
     def test_french_content(self, content, words: str) -> None:
         """Each e-mail says what it is about, in both parts."""
@@ -323,6 +339,18 @@ class TestNotifications:
         monkeypatch.setattr(notifications, "MAIL_ADMIN_TO", "admin@example.com")
         assert notifications.new_request("Alice", mailer=fake) is True
         assert [m.to for m in fake.sent] == ["admin@example.com"]
+
+    def test_automatic_opening_needs_an_admin_address(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Same rule for the automatic-approval notice."""
+        fake = FakeMailer()
+        monkeypatch.setattr(notifications, "MAIL_ADMIN_TO", "")
+        assert notifications.account_opened_automatically("Alice", mailer=fake) is False
+
+        monkeypatch.setattr(notifications, "MAIL_ADMIN_TO", "admin@example.com")
+        assert notifications.account_opened_automatically("Alice", mailer=fake) is True
+        assert [m.subject for m in fake.sent] == ["Nouveau compte bêta ouvert : Alice"]
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────

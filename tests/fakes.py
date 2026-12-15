@@ -12,6 +12,7 @@ from app.services.accounts import (
     AccountRole,
     AccountStatus,
     LastAdminError,
+    RegistrationFullError,
     next_status,
 )
 from app.services.audit import AuditEntry
@@ -30,6 +31,7 @@ from app.services.keycloak_admin import (
     IdentityUser,
 )
 from app.services.mailer import Email, MailerUnavailableError
+from app.services.registration import RegistrationSettings, StoredRegistration
 
 
 def make_account(
@@ -148,14 +150,29 @@ class FakeAccountRepository:
         self.audit_sources.append(audit_source)
         return account
 
-    def create_on_first_login(self, user_id: str, display_name: str) -> Account:
-        """Create the pending account once; return the existing one otherwise."""
+    def create_on_first_login(
+        self,
+        user_id: str,
+        display_name: str,
+        *,
+        status: AccountStatus = AccountStatus.PENDING,
+        max_accounts: int | None = None,
+    ) -> Account:
+        """Create the account once (cap checked like the real repository)."""
         if user_id not in self.accounts:
+            if max_accounts is not None and self.occupied() >= max_accounts:
+                raise RegistrationFullError(user_id)
             self.accounts[user_id] = make_account(
-                user_id, status=AccountStatus.PENDING, display_name=display_name
+                user_id, status=status, display_name=display_name
             )
             self.audit_sources.append("first_login")
         return self.accounts[user_id]
+
+    def occupied(self) -> int:
+        """Count the accounts holding a place (every status but rejected)."""
+        return sum(
+            a.status is not AccountStatus.REJECTED for a in self.accounts.values()
+        )
 
     def _update(self, user_id: str, **changes) -> Account | None:
         if user_id not in self.accounts:
@@ -349,6 +366,56 @@ class FakeSettingsRepository:
     def get(self, key: str) -> object | None:
         """Return the value of ``key``, or ``None``."""
         return self.values.get(key)
+
+
+class FakeRegistrationRepository:
+    """Same interface as ``RegistrationRepository``.
+
+    Places are counted in ``accounts`` (a ``FakeAccountRepository``); changes
+    are journaled in ``journal`` like the real repository.
+    """
+
+    def __init__(
+        self,
+        settings: RegistrationSettings | None = None,
+        *,
+        accounts: FakeAccountRepository | None = None,
+        journal: FakeAuditRepository | None = None,
+    ) -> None:
+        """Start with ``settings`` (closed by default)."""
+        self.settings = settings or RegistrationSettings()
+        self.accounts = accounts or FakeAccountRepository()
+        self.journal = journal or FakeAuditRepository()
+        self.updated_at: datetime | None = None
+        self.updated_by: str | None = None
+
+    def stored(self) -> StoredRegistration:
+        """Return the setting and its last change."""
+        return StoredRegistration(self.settings, self.updated_at, self.updated_by)
+
+    def get(self) -> RegistrationSettings:
+        """Return the setting."""
+        return self.settings
+
+    def occupied(self) -> int:
+        """Count the places taken in ``accounts``."""
+        return self.accounts.occupied()
+
+    def update(
+        self, settings: RegistrationSettings, *, actor_id: str
+    ) -> StoredRegistration:
+        """Replace and journal; the same value changes nothing."""
+        if settings != self.settings:
+            self.journal.add(
+                actor_id=actor_id,
+                action="registration.update",
+                target=None,
+                details={"from": self.settings.to_value(), "to": settings.to_value()},
+            )
+            self.settings = settings
+            self.updated_at = datetime.now(UTC)
+            self.updated_by = actor_id
+        return self.stored()
 
 
 class FakeConsentRepository:
