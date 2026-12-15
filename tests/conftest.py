@@ -12,10 +12,12 @@ from dotenv import dotenv_values, load_dotenv
 from fastapi.testclient import TestClient
 
 from app.auth import dependency as auth_dependency
-from app.dependencies import get_auth_admin, get_mailer
+from app.dependencies import get_auth_admin, get_mailer, get_registration
 from app.main import app
+from app.routers.registration import public_limiter
+from app.services.registration import RegistrationSettings
 from tests import tokens
-from tests.fakes import FakeAuthAdmin, FakeMailer
+from tests.fakes import FakeAuthAdmin, FakeMailer, FakeRegistrationRepository
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -76,6 +78,23 @@ def mailer() -> Iterator[FakeMailer]:
     app.dependency_overrides[get_mailer] = lambda: fake
     yield fake
     app.dependency_overrides.pop(get_mailer, None)
+
+
+@pytest.fixture(autouse=True)
+def registration() -> Iterator[FakeRegistrationRepository]:
+    """Open registration (no date, no cap, manual approval), for every test.
+
+    The real setting is closed by default (migration A007); here first calls
+    create accounts unless a test changes ``registration.settings``. Places
+    are counted in ``registration.accounts``: a test that checks the cap
+    shares its account store with it. The rate limit of the public routes
+    starts afresh.
+    """
+    fake = FakeRegistrationRepository(RegistrationSettings(open=True))
+    app.dependency_overrides[get_registration] = lambda: fake
+    public_limiter.reset()
+    yield fake
+    app.dependency_overrides.pop(get_registration, None)
 
 
 # ── Local stack identity/ (Postgres + Keycloak), started on demand ─────────────

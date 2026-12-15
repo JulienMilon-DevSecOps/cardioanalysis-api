@@ -12,12 +12,14 @@ from fastapi import FastAPI, Request
 from app.config import APP_VERSION
 from app.routers import (
     admin_features_router,
+    admin_registration_router,
     admin_router,
     auth_router,
     beta_survey_router,
     consents_router,
     features_router,
     health_router,
+    public_registration_router,
 )
 
 # ── Routers ───────────────────────────────────────────────────────────────────
@@ -79,6 +81,8 @@ app.include_router(beta_survey_router, prefix=API_V1_PREFIX)
 app.include_router(features_router, prefix=API_V1_PREFIX)
 app.include_router(admin_router, prefix=API_V1_PREFIX)
 app.include_router(admin_features_router, prefix=API_V1_PREFIX)
+app.include_router(admin_registration_router, prefix=API_V1_PREFIX)
+app.include_router(public_registration_router, prefix=API_V1_PREFIX)
 
 
 @app.middleware("http")

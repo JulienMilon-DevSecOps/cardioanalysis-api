@@ -4,7 +4,10 @@ Settings are read on each request that needs them, so that a change made in
 the database applies at once. Keys in use:
 
 * ``consent_versions``: version in force of each consent document
-  (see ``app/services/consents.py``).
+  (see ``app/services/consents.py``);
+* ``survey_version``: version of the beta survey (``app/services/beta_survey.py``);
+* ``registration``: registration periods, cap and approval mode
+  (``app/services/registration.py``, which reads and writes it).
 """
 
 from __future__ import annotations

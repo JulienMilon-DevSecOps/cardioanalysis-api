@@ -98,6 +98,7 @@ cardioanalysis-api/
 │   │   ├── consents.py       #   /v1/me/consents
 │   │   ├── beta_survey.py    #   /v1/me/beta-survey
 │   │   ├── features.py       #   /v1/me/features, /v1/admin/features
+│   │   ├── registration.py   #   /v1/public/registration, /v1/admin/settings/registration
 │   │   ├── admin.py          #   /v1/admin (accounts, status changes, deletion, journal)
 │   │   └── erasure.py        #   Account deletion shared by /me and /admin
 │   ├── schemas/              # Pydantic models: request/response contracts
@@ -166,9 +167,9 @@ The API also calls Keycloak's **admin API** through a service account that only 
 
 ### First call
 
-The account is created the first time a user calls a protected route. The API then asks Keycloak once whether the user still exists, is enabled and has verified their e-mail:
+The account is created the first time a user calls a protected route, **if registration is open** (see [Registration periods](#registration-periods)); otherwise `403 registration_closed` or `403 registration_full`, and nothing is created. The API then asks Keycloak once whether the user still exists, is enabled and has verified their e-mail:
 
-- **Yes**: the API creates a `pending` user account, named after the Keycloak first name (`Utilisateur` if that name is empty), and records it in the journal (`account.create`, source `first_login`). If two first calls arrive at the same time, only one account is created.
+- **Yes**: the API creates a user account, `pending` (or `approved` with automatic approval), named after the Keycloak first name (`Utilisateur` if that name is empty), and records it in the journal (`account.create`, source `first_login`). If two first calls arrive at the same time, only one account is created.
 - **User deleted or disabled**: `403 account_missing`, and nothing is created. This means a token issued before a deletion cannot bring the account back.
 - **E-mail not verified**: `403 email_not_verified`.
 - **Keycloak's admin API unreachable**: `503 auth_admin_unavailable`.
@@ -235,6 +236,7 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `MAIL_REPLY_TO` | Where replies go (a mailbox someone reads) | `contact@example.com` |
 | `MAIL_ADMIN_TO` | Recipient of the « new request » notification; empty → none | `admin@example.com` |
 | `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
+| `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, run uvicorn with `--proxy-headers` | `30` |
 | `ENV_FILE` | Env file to load instead of `.env` | `.env` |
 | `IDENTITY_DIR`, `IDENTITY_ENV_FILE` | Local Docker Compose stack (Postgres + Keycloak) that the tests start. The folder is relative to the project root; the env file is relative to that folder | `../cardioanalysis-supabase-local-nas/identity`, `.env` |
 
@@ -276,7 +278,9 @@ These routes are reserved to **approved** accounts whose `accounts.role` is `adm
 | PUT    | `/v1/admin/features/{key}` | Set the state: `{"state": "off" \| "admin" \| "beta" \| "all"}`. It applies from the next request |
 | PUT    | `/v1/admin/features/{key}/overrides/{user_id}` | `{"enabled": true \| false}`: open or close a feature for one account |
 | DELETE | `/v1/admin/features/{key}/overrides/{user_id}` | Remove the override → `204`. Safe to repeat |
-| GET    | `/v1/admin/audit?action=&limit=&offset=` | The journal, newest first (`account.*`, `feature.*`) |
+| GET    | `/v1/admin/settings/registration` | Registration setting, places taken (`occupied`: every status but `rejected`) and the effective state, as the site shows it |
+| PUT    | `/v1/admin/settings/registration` | Replace the whole setting: `{"open": true, "closes_at": "2026-12-31T23:00:00Z" \| null, "max_accounts": 100 \| null, "approval_mode": "manual" \| "auto"}`. Every field is required; `closes_at` needs a time zone |
+| GET    | `/v1/admin/audit?action=&limit=&offset=` | The journal, newest first (`account.*`, `feature.*`, `registration.update`) |
 
 Allowed status transitions are below. Anything else answers `409 invalid_transition`. An administrator cannot change their own status (`409 own_account`).
 
@@ -288,6 +292,14 @@ pending ──approve──► approved ──suspend──► suspended
 
 **Ending sessions.** On `reject` and `suspend`, the API also logs the user out of Keycloak, so their refresh token stops working. `sessions_revoked` is `true` if Keycloak confirmed it and `false` if the call failed. The status change is kept either way, since the API reads the status on every request. Only an access token already issued stays valid, until it expires (5 minutes at most).
 
+### Public
+
+No token. Rate limited per client address (`PUBLIC_RATE_LIMIT_PER_MINUTE`, `429 rate_limited` with `Retry-After`).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/v1/public/registration` | `{"open": true, "reason": null, "closes_at": "…" \| null}`, or `{"open": false, "reason": "closed" \| "full", "closes_at": null}`. The number of places is never given |
+
 ### Errors
 
 Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. The front decides what to do from `detail.code`.
@@ -297,6 +309,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Missing, invalid or expired token | 401 | — |
 | No account, and the Keycloak user is deleted or disabled | 403 | `account_missing` |
 | First call with an unverified e-mail | 403 | `email_not_verified` |
+| First call while registration is closed (switch off or closing date past), or full | 403 | `registration_closed`, `registration_full` |
 | Account status not allowed on this route | 403 | `account_pending`, `account_rejected`, `account_suspended` |
 | Not an administrator | 403 | `admin_only` |
 | Feature switched off for this account | 403 | `feature_disabled` |
@@ -306,6 +319,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |
 | Invalid body or parameter | 422 | — |
+| Too many calls to a public route | 429 | `rate_limited` |
 | Consent for a document version that is not in force | 422 | `consent_version_mismatch` |
 | Beta survey: answers for a version that is not in force | 422 | `survey_version_mismatch` |
 | Beta survey: answers not matching the questions (standard validation format, under `body.answers`) | 422 | — |
@@ -343,13 +357,27 @@ Keycloak sends the identity e-mails (address verification, forgotten password). 
 |---|---|---|
 | An administrator approves an account (single or bulk) | « Votre compte cardioanalysis est ouvert » | the user |
 | An administrator rejects an account (single or bulk) | « Votre demande d'accès à la bêta » | the user |
-| A new `pending` account is created at its first call | « Nouvelle demande d'accès à la bêta : <name> » | `MAIL_ADMIN_TO` |
+| A new `pending` account is created at its first call (manual approval) | « Nouvelle demande d'accès à la bêta : <name> » | `MAIL_ADMIN_TO` |
+| A new account is created `approved` at its first call (automatic approval) | « Votre compte cardioanalysis est ouvert » | the user |
+| | « Nouveau compte bêta ouvert : <name> » | `MAIL_ADMIN_TO` |
 
 - **The address is never stored.** The user's address is read from Keycloak at the moment of sending.
 - **One e-mail per recipient.** Each one has a text part and an HTML part, a `Reply-To` (`MAIL_REPLY_TO`) and `Auto-Submitted: auto-generated`.
 - **A failed e-mail never cancels the action.** It is logged with its kind and error type only: no address, no user id.
 - **Without SMTP settings, nothing is sent.** Tests always use an in-memory fake mailer.
 - **Local development.** The local stack's Mailpit catches every e-mail (`SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`, `SMTP_SECURITY=none`); read them on `http://localhost:8025`.
+
+### Registration periods
+
+The beta opens for periods, with a cap on accounts. The setting is one value of `app_settings` (`registration`), changed with `PUT /v1/admin/settings/registration` and journaled (`registration.update`). It applies from the next first call:
+
+- **Closed** when the switch is off or the closing date (`closes_at`) is past. The site then offers the waiting list.
+- **Full** when the accounts holding a place reach `max_accounts`. Every status holds a place except `rejected`: a refusal frees it.
+- **Approval**: `manual` (default) creates `pending` accounts that an administrator approves; `auto` creates them `approved`, the e-mail being already verified. The cap applies in both modes.
+- **Closed by default.** Until an administrator opens it, no new account is created. Existing accounts are never affected.
+- **The API is the barrier.** Keycloak's own registration switch is handled by hand, alongside. Whatever Keycloak lets through, the API refuses the account at the first call while registration is closed or full. The Keycloak identity is kept: the same user gets an account at their next call after a reopening.
+- **The cap holds under concurrency.** Places are counted in the same transaction as the creation, under a lock shared by every capped creation: two users cannot both take the last place.
+- **Unreadable setting = closed.** A missing or malformed value never opens registration.
 
 ### Consents
 
@@ -429,6 +457,7 @@ The initial list follows the site's menu (`readiness`, `training.*`, `tests.*`, 
 | `consents` | `A004` | History of agreements (append only) |
 | `features`, `feature_overrides` | `A005` | Feature flags and per-account overrides |
 | `beta_survey_responses` | `A006` | Beta survey answers, one row per user (+ `survey_version` setting) |
+| — | `A007` | `registration` setting (closed by default, manual approval): see [Registration periods](#registration-periods) |
 | `api_schema_migrations` | migration runner | Applied API migrations, with their checksums |
 | `hrv_*`, `user_profiles`, `schema_migrations` | cardiolab | Health data and cardiolab's own migrations |
 

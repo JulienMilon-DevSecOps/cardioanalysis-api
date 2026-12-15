@@ -124,6 +124,27 @@ def new_request(display_name: str, app_url: str = "") -> MailContent:
     )
 
 
+def account_opened_automatically(display_name: str, app_url: str = "") -> MailContent:
+    """Tell the administrator an account was opened by automatic approval."""
+    # One line: a display name never breaks the Subject header
+    subject = f"Nouveau compte bêta ouvert : {' '.join(display_name.split())}"
+    rest = (
+        "La validation automatique est active : le compte est ouvert sans "
+        "attendre votre accord. Vous pouvez le suspendre dans la page "
+        "Administration."
+    )
+    link = ("Ouvrir cardioanalysis", app_url) if app_url else None
+    return MailContent(
+        subject=subject,
+        text=_text([f"{display_name} a rejoint la bêta.", rest], link),
+        html=_html(
+            subject,
+            [f"{escape(display_name)} a rejoint la bêta.", escape(rest)],
+            link,
+        ),
+    )
+
+
 def registration_reopened(app_url: str = "") -> MailContent:
     """Tell a waiting-list address that registration is open again."""
     subject = "Les inscriptions à la bêta cardioanalysis sont ouvertes"

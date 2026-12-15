@@ -132,6 +132,34 @@ Content of milestone **V-0.3.0** (in progress).
   notifications, routes, first call); every test uses an in-memory fake mailer
   (`tests/conftest.py`), so no test can send a real e-mail.
 
+### Added — Registration periods, cap and `/v1/public/registration` (#25)
+
+* **Migration `A007`**: `registration` setting in `app_settings` (`open`, `closes_at`,
+  `max_accounts`, `approval_mode`), **closed by default** with manual approval. Existing
+  accounts are not affected.
+* **`app/services/registration.py`**: the rule (`refusal`): closed when the switch is off or
+  the closing date past; full when the accounts holding a place (every status but
+  `rejected`) reach the cap. A missing or unreadable value means closed.
+* **First call**: no account while registration is closed (checked before asking Keycloak)
+  or full → **`403 registration_closed` / `403 registration_full`**; the Keycloak identity
+  is kept, and the user's next call after a reopening creates the account. The cap is
+  checked in the same transaction as the creation, under an advisory lock: concurrent first
+  calls never exceed it. Automatic approval creates the account `approved` and sends
+  « compte ouvert » to the user and « Nouveau compte bêta ouvert » to `MAIL_ADMIN_TO`.
+* **`GET /v1/public/registration`** (no token): `open`, `reason` (`closed` / `full`),
+  `closes_at` while open; the number of places is never given.
+* **`GET` / `PUT /v1/admin/settings/registration`**: whole setting (every field required),
+  places taken and effective state; each change journaled (`registration.update`, previous
+  and new value).
+* **Rate limit on `/v1/public/*`**: in-memory sliding window per client address,
+  `PUBLIC_RATE_LIMIT_PER_MINUTE` (default 30) → `429 rate_limited` with `Retry-After`.
+* Keycloak's own registration switch is not changed by the API (its service account keeps
+  `manage-users` only): it is opened and closed by hand, alongside.
+* Tests: `tests/test_registration.py` (rule, public route, settings, rate limit),
+  `tests/test_first_login.py` (barrier, approval modes), `tests/test_mailer.py`,
+  `tests/test_registration_integration.py` (setting and journal, cap, eight concurrent first
+  calls for three places). Unit tests start with registration open (`tests/conftest.py`).
+
 ### Changed — Documentation
 
 * **README** reorganised: overview, architecture, authentication and authorization, local

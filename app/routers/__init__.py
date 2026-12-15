@@ -7,13 +7,17 @@ from app.routers.consents import router as consents_router
 from app.routers.features import admin_router as admin_features_router
 from app.routers.features import router as features_router
 from app.routers.health import router as health_router
+from app.routers.registration import admin_router as admin_registration_router
+from app.routers.registration import public_router as public_registration_router
 
 __all__ = [
     "admin_features_router",
+    "admin_registration_router",
     "admin_router",
     "auth_router",
     "beta_survey_router",
     "consents_router",
     "features_router",
     "health_router",
+    "public_registration_router",
 ]
