@@ -1,6 +1,8 @@
 """In-memory stand-ins shared by the unit tests (no database)."""
 
 import smtplib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -32,6 +34,7 @@ from app.services.keycloak_admin import (
 )
 from app.services.mailer import Email, MailerUnavailableError
 from app.services.registration import RegistrationSettings, StoredRegistration
+from app.services.waitlist import WaitlistEntry
 
 
 def make_account(
@@ -607,3 +610,70 @@ class FakeFeatureRepository:
                 details={"feature": key},
             )
         return deleted
+
+
+class FakeWaitlistRepository:
+    """Same interface as ``WaitlistRepository``, backed by a dict.
+
+    ``max_entries`` caps the list like ``WAITLIST_MAX_ENTRIES``; changes are
+    journaled in ``journal`` like the real repository (counts only).
+    """
+
+    def __init__(
+        self, *, max_entries: int = 10_000, journal: FakeAuditRepository | None = None
+    ) -> None:
+        """Start with an empty list."""
+        self.rows: dict[str, WaitlistEntry] = {}
+        self.max_entries = max_entries
+        self.journal = journal or FakeAuditRepository()
+
+    def add(self, email: str) -> bool:
+        """Add, or renew the consent of a listed address; ``False`` when full."""
+        known = self.rows.get(email)
+        if known is None and len(self.rows) >= self.max_entries:
+            return False
+        self.rows[email] = WaitlistEntry(
+            email, datetime.now(UTC), known.notified_at if known else None
+        )
+        return True
+
+    def entries(self) -> list[WaitlistEntry]:
+        """Return the addresses, oldest first."""
+        return sorted(self.rows.values(), key=lambda e: (e.consent_at, e.email))
+
+    def claim(self, *, actor_id: str) -> list[str]:
+        """Mark the addresses not being notified; journal the count."""
+        emails = sorted(e.email for e in self.rows.values() if e.notified_at is None)
+        for email in emails:
+            self.rows[email] = replace(self.rows[email], notified_at=datetime.now(UTC))
+        if emails:
+            self.journal.add(
+                actor_id=actor_id,
+                action="waitlist.notify",
+                target=None,
+                details={"queued": len(emails)},
+            )
+        return emails
+
+    def remove(self, email: str) -> None:
+        """Delete an address whose e-mail has left."""
+        self.rows.pop(email, None)
+
+    def release(self, email: str) -> None:
+        """Give back an address whose e-mail failed."""
+        if email in self.rows:
+            self.rows[email] = replace(self.rows[email], notified_at=None)
+
+    def delete(self, email: str, *, actor_id: str) -> bool:
+        """Delete on request, journaled without the address."""
+        if self.rows.pop(email, None) is None:
+            return False
+        self.journal.add(
+            actor_id=actor_id, action="waitlist.delete", target=None, details={}
+        )
+        return True
+
+    @contextmanager
+    def opened(self) -> Iterator["FakeWaitlistRepository"]:
+        """Stand-in for the connection opened after the response."""
+        yield self
