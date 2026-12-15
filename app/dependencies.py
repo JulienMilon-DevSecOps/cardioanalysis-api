@@ -4,9 +4,11 @@
 account read from the database. Order of the chain::
 
     get_current_user  → JWT → CurrentUser             (401)
-    get_account       → + row of accounts, created at the first call after
-                        asking Keycloak  (403 account_missing / email_not_verified,
-                                          503 auth_admin_unavailable)
+    get_account       → + row of accounts, created at the first call if
+                        registration is open and Keycloak agrees
+                        (403 registration_closed / registration_full,
+                         403 account_missing / email_not_verified,
+                         503 auth_admin_unavailable)
     require_status()  → + allowed statuses            (403 account_<status>)
     require_admin     → + approved and role admin     (403 account_<status>, admin_only)
     require_feature() → + approved and feature on      (403 account_<status>,
@@ -44,7 +46,11 @@ from app.services.beta_survey import BetaSurveyRepository
 from app.services.consents import ConsentRepository
 from app.services.db import erase_health_data, get_connection
 from app.services.features import FeatureRepository, is_enabled
-from app.services.first_login import IdentityRefusedError, account_on_first_login
+from app.services.first_login import (
+    IdentityRefusedError,
+    RegistrationRefusedError,
+    account_on_first_login,
+)
 from app.services.keycloak_admin import (
     AuthAdmin,
     AuthAdminError,
@@ -52,6 +58,7 @@ from app.services.keycloak_admin import (
     shared_keycloak_admin,
 )
 from app.services.mailer import Mailer, shared_mailer
+from app.services.registration import RegistrationRepository
 from app.services.settings import SettingsRepository
 
 logger = logging.getLogger(__name__)
@@ -124,6 +131,13 @@ def get_settings(conn: Annotated[object, Depends(get_db)]) -> SettingsRepository
     return SettingsRepository(conn)
 
 
+def get_registration(
+    conn: Annotated[object, Depends(get_db)],
+) -> RegistrationRepository:
+    """Provide a ``RegistrationRepository`` on the request's connection."""
+    return RegistrationRepository(conn)
+
+
 def get_auth_admin() -> AuthAdmin:
     """Provide the Keycloak admin client (one per process: shared token cache)."""
     return shared_keycloak_admin()
@@ -156,6 +170,8 @@ def valid_user_id(user: Annotated[CurrentUser, Depends(get_current_user)]) -> st
 _REFUSAL_MESSAGES = {
     "account_missing": "No account exists for this user",
     "email_not_verified": "Verify your email address first",
+    "registration_closed": "Registration to the beta is closed",
+    "registration_full": "The beta is full",
 }
 
 
@@ -163,21 +179,27 @@ def get_account(
     user: Annotated[CurrentUser, Depends(get_current_user)],
     accounts: Annotated[AccountRepository, Depends(get_accounts)],
     auth_admin: Annotated[AuthAdmin, Depends(get_auth_admin)],
+    registration: Annotated[RegistrationRepository, Depends(get_registration)],
     mailer: Annotated[Mailer, Depends(get_mailer)],
     background: BackgroundTasks,
 ) -> Account:
     """Return the account of the authenticated user, whatever its status.
 
-    At the user's first call, the ``pending`` account is created, once
-    Keycloak has confirmed that the user exists, is enabled and has verified
-    its email (``app/services/first_login.py``). Later calls do not ask
-    Keycloak. The administrator is then told by e-mail, after the response
-    (``MAIL_ADMIN_TO``; rarely twice if two first calls race). Also records
-    the user's activity (``last_seen_at``, at most once a minute).
+    At the user's first call, the account is created if registration is open
+    and not full, once Keycloak has confirmed that the user exists, is
+    enabled and has verified its email (``app/services/first_login.py``).
+    Later calls read neither the registration settings nor Keycloak. E-mails
+    are sent after the response (rarely twice if two first calls race):
+    manual approval tells the administrator (``MAIL_ADMIN_TO``) that a request
+    waits; automatic approval tells the user that the account is open, and
+    the administrator that it was opened. Also records the user's activity
+    (``last_seen_at``, at most once a minute).
 
     Raises:
-        HTTPException: 403 ``account_missing`` (subject not a user id, or user
-            unknown or disabled in Keycloak: e.g. a token still valid after
+        HTTPException: 403 ``registration_closed`` / ``registration_full``
+            (no account created; the Keycloak identity is kept), 403
+            ``account_missing`` (subject not a user id, or user unknown or
+            disabled in Keycloak: e.g. a token still valid after
             ``DELETE /v1/me``), 403 ``email_not_verified``, 503
             ``auth_admin_unavailable`` if Keycloak cannot be asked.
 
@@ -192,9 +214,12 @@ def get_account(
     if account is None:
         try:
             account = account_on_first_login(
-                user.id, accounts=accounts, auth_admin=auth_admin
+                user.id,
+                accounts=accounts,
+                auth_admin=auth_admin,
+                registration=registration.get(),
             )
-        except IdentityRefusedError as exc:
+        except (RegistrationRefusedError, IdentityRefusedError) as exc:
             raise forbidden(exc.code, _REFUSAL_MESSAGES[exc.code]) from exc
         except (AuthAdminUnavailableError, AuthAdminError) as exc:
             raise HTTPException(
@@ -204,9 +229,23 @@ def get_account(
                     "message": "Account creation is not available right now",
                 },
             ) from exc
-        background.add_task(
-            notifications.new_request, account.display_name, mailer=mailer
-        )
+        if account.status is AccountStatus.APPROVED:
+            background.add_task(
+                notifications.account_approved,
+                account.user_id,
+                account.display_name,
+                mailer=mailer,
+                auth_admin=auth_admin,
+            )
+            background.add_task(
+                notifications.account_opened_automatically,
+                account.display_name,
+                mailer=mailer,
+            )
+        else:
+            background.add_task(
+                notifications.new_request, account.display_name, mailer=mailer
+            )
     accounts.touch_last_seen(user.id)
     return account
 

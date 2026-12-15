@@ -84,6 +84,10 @@ class AccountNotFoundError(Exception):
     """The user has no account."""
 
 
+class RegistrationFullError(Exception):
+    """The cap on accounts is reached: no new account can be created."""
+
+
 class OwnAccountError(Exception):
     """An administrator tried to change the status of their own account."""
 
@@ -287,20 +291,53 @@ class AccountRepository:
             raise
         return account
 
-    def create_on_first_login(self, user_id: str, display_name: str) -> Account:
-        """Create the ``pending`` account of a user calling the API for the first time.
+    def create_on_first_login(
+        self,
+        user_id: str,
+        display_name: str,
+        *,
+        status: AccountStatus = AccountStatus.PENDING,
+        max_accounts: int | None = None,
+    ) -> Account:
+        """Create the account of a user calling the API for the first time.
 
-        Idempotent: when two first calls race, only one row and one
-        ``account.create`` entry (actor = the user, source ``first_login``)
-        are written; both callers get the same account.
+        ``status`` is ``pending`` (manual approval) or ``approved`` (automatic
+        approval). With ``max_accounts``, the accounts holding a place (every
+        status but ``rejected``) are counted in the same transaction, under a
+        lock taken by every capped creation: two first calls racing for the
+        last place cannot both get it.
+
+        Idempotent: when two first calls of the same user race, only one row
+        and one ``account.create`` entry (actor = the user, source
+        ``first_login``) are written; both callers get the same account.
+
+        Raises:
+            RegistrationFullError: the cap is reached; nothing written.
+
         """
         insert = sql.SQL(
-            "INSERT INTO {} (user_id, display_name) VALUES (%s, %s)"
+            "INSERT INTO {} (user_id, display_name, status, status_changed_at)"
+            " VALUES (%s, %s, %s, CASE WHEN %s = 'pending' THEN NULL ELSE now() END)"
             " ON CONFLICT (user_id) DO NOTHING RETURNING {}"
         ).format(self._table, self._columns)
         try:
             with self._conn.cursor() as cur:
-                cur.execute(insert, (user_id, display_name))
+                if max_accounts is not None:
+                    # Lock named after the table: the test tables get their own
+                    cur.execute(
+                        "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                        (self._table.as_string(cur),),
+                    )
+                    cur.execute(
+                        sql.SQL(
+                            "SELECT count(*) FROM {} WHERE status <> %s"
+                            " AND user_id <> %s"
+                        ).format(self._table),
+                        (str(AccountStatus.REJECTED), user_id),
+                    )
+                    if cur.fetchone()[0] >= max_accounts:
+                        raise RegistrationFullError(user_id)
+                cur.execute(insert, (user_id, display_name, str(status), str(status)))
                 row = cur.fetchone()
                 if row is not None:
                     audit.insert_entry(
@@ -311,7 +348,7 @@ class AccountRepository:
                         target=user_id,
                         details={
                             "source": "first_login",
-                            "status": str(AccountStatus.PENDING),
+                            "status": str(status),
                             "role": str(AccountRole.USER),
                         },
                     )

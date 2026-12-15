@@ -59,6 +59,9 @@ MAIL_ADMIN_TO: str = os.getenv("MAIL_ADMIN_TO", "")
 # Adresse publique du site, pour les liens des e-mails (vide → pas de lien)
 APP_URL: str = os.getenv("APP_URL", "").rstrip("/")
 
+# Routes publiques (/v1/public/*) : appels par minute et par adresse
+PUBLIC_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("PUBLIC_RATE_LIMIT_PER_MINUTE", "30"))
+
 # PostgreSQL — connexion applicative (voir app/services/db.py).
 DB_HOST: str = os.getenv("DB_HOST", "")
 DB_PORT: int = int(os.getenv("DB_PORT", "5432"))

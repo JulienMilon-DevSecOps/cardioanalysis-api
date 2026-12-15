@@ -89,6 +89,16 @@ def account_rejected(
     )
 
 
+def _send_to_admin(
+    content: MailContent, kind: str, *, mailer: Mailer, admin_to: str | None
+) -> bool:
+    """Send to ``admin_to`` (default ``MAIL_ADMIN_TO``); nothing if it is empty."""
+    recipient = admin_to if admin_to is not None else MAIL_ADMIN_TO
+    if not recipient:
+        return False
+    return _send(mailer, recipient, content, kind)
+
+
 def new_request(
     display_name: str, *, mailer: Mailer, admin_to: str | None = None
 ) -> bool:
@@ -96,12 +106,24 @@ def new_request(
 
     ``admin_to`` defaults to ``MAIL_ADMIN_TO``; nothing is sent when it is empty.
     """
-    recipient = admin_to if admin_to is not None else MAIL_ADMIN_TO
-    if not recipient:
-        return False
-    return _send(
-        mailer,
-        recipient,
+    return _send_to_admin(
         mail_templates.new_request(display_name, APP_URL),
         "new_request",
+        mailer=mailer,
+        admin_to=admin_to,
+    )
+
+
+def account_opened_automatically(
+    display_name: str, *, mailer: Mailer, admin_to: str | None = None
+) -> bool:
+    """Tell the administrator an account was opened by automatic approval.
+
+    ``admin_to`` defaults to ``MAIL_ADMIN_TO``; nothing is sent when it is empty.
+    """
+    return _send_to_admin(
+        mail_templates.account_opened_automatically(display_name, APP_URL),
+        "account_opened_automatically",
+        mailer=mailer,
+        admin_to=admin_to,
     )
