@@ -4,7 +4,8 @@ Called after the response (FastAPI ``BackgroundTasks``): sending never delays
 nor cancels the action. A failure is logged, the action stays done.
 
 The user's address is read from Keycloak when the e-mail is sent: the API
-never stores it. Logs carry the kind of e-mail and the error type only: no
+never stores it. The only stored addresses are those of the waiting list,
+deleted once told (``app/services/waitlist.py``). Logs carry the kind of e-mail and the error type only: no
 address, no user id, no server message (it may quote the address).
 """
 
@@ -86,6 +87,16 @@ def account_rejected(
         "account_rejected",
         mailer=mailer,
         auth_admin=auth_admin,
+    )
+
+
+def registration_reopened(email: str, *, mailer: Mailer) -> bool:
+    """Tell a waiting-list address that registration is open again."""
+    return _send(
+        mailer,
+        email,
+        mail_templates.registration_reopened(APP_URL),
+        "registration_reopened",
     )
 
 
