@@ -5,7 +5,274 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] - 2026-11-03
+## [Unreleased]
+
+## [0.3.0] - 2026-12-16
+
+Content of milestone **V-0.3.0**: accounts and beta. Authentication moves from Supabase to
+Keycloak.
+
+**Upgrading from 0.2.0**: `/me` becomes `/v1/me`; the `SUPABASE_*` variables are replaced by
+`KEYCLOAK_*`; the database needs `python -m app.migrate` (`A001` to `A008`), then a first
+administrator (`python -m app.accounts create`). Registration is closed until an
+administrator opens it.
+
+### Changed — `/v1` prefix
+
+* Business routes move under **`/v1`** (`GET /me` → `GET /v1/me`). `/health` stays at the root.
+
+### Added — Database migrations of the API
+
+* **`python -m app.migrate`** (`app/services/migrations.py`): applies the SQL files of
+  `app/migrations/` (`A<nnn>__<description>.sql`) in order, one transaction each, recorded with
+  a checksum in `api_schema_migrations`. An applied migration that was edited stops the run.
+  `--status` changes nothing; `*.privileged.sql` files are only applied with `--privileged`.
+* **`DB_SCHEMA`** (default `cardioanalysis`): application schema. The CI applies the
+  migrations to its disposable PostgreSQL before the tests.
+
+### Added — Accounts and access control
+
+* **Migration `A001`**: `accounts` table, one row per user (status `pending` / `approved` /
+  `rejected` / `suspended`, role `user` / `admin`, display name). Status and role are read on
+  every request, never from the token: a change applies at once.
+* **Dependencies** `get_account`, `require_status`, `require_admin`: `403 account_<status>`,
+  `403 admin_only`. Errors have the shape `{"detail": {"code", "message"}}`.
+* **`GET /v1/me`** returns the account; **`PATCH /v1/me`** changes the display name;
+  **`POST /v1/me/onboarding/complete`** records the end of the welcome screens.
+* **`python -m app.accounts`** (`create`, `set-role`, `list`): first administrator of an
+  environment. No API route grants the admin role.
+
+### Added — Administration and journal
+
+* **Migration `A002`**: `audit_log` table, append only. Each change is journaled in its own
+  transaction.
+* **`/v1/admin/accounts`**: list (filter, search, pages), detail, `approve` / `reject` /
+  `suspend` / `reactivate`, and `bulk` (1 to 100 accounts). Transition not allowed →
+  `409 invalid_transition`; one's own account → `409 own_account`. No health data returned.
+* **`GET /v1/admin/audit`**: the journal, newest first.
+
+### Added — Account deletion (GDPR art. 17)
+
+* **`DELETE /v1/me`** and **`DELETE /v1/admin/accounts/{user_id}`**: delete the cardiolab data,
+  the account, then the login. Safe to repeat; a failure on the login → `502
+  auth_deletion_failed` (call again). The only approved administrator cannot be deleted
+  (`409 last_admin`).
+
+### Changed — Authentication moves from Supabase Auth to Keycloak (K2)
+
+* **`app/auth/`**: `get_current_user()` now verifies **RS256 access tokens issued by a
+  Keycloak realm**. The realm's public keys are fetched from its JWKS endpoint and cached
+  (`PyJWKClient`); an unknown key id triggers one rate-limited refetch (key rotation).
+  Checked on every request: algorithm (RS256 only, which rules out HS256/`none` algorithm
+  confusion), signature, `iss` (the realm), `aud` (`cardioanalysis-api`), `typ` = `Bearer`
+  (ID and refresh tokens are refused), and the presence of `exp`, `iat`, `sub`.
+  Keycloak unreachable or not configured → **503**, `detail.code` = `auth_unavailable`
+  (instead of 401).
+* **Configuration**: `KEYCLOAK_ISSUER` and `KEYCLOAK_AUDIENCE` replace `SUPABASE_JWT_SECRET`
+  (removed).
+* **`GET /v1/me`**: the top-level `role` field (always `authenticated`, copied from the
+  Supabase token) is removed; the role is `account.role`, read from the database.
+* **Dependency**: `pyjwt[crypto]` (adds `cryptography`, needed for RS256).
+
+### Added — Account at the first call and Keycloak administration (K3)
+
+* **First call** (`app/services/first_login.py`, `get_account`): a user without an account
+  is checked once with Keycloak's admin API (exists, enabled, email verified), then gets a
+  `pending` account named after their Keycloak first name (`Utilisateur` by default),
+  recorded in the journal (`account.create`, source `first_login`). `INSERT … ON CONFLICT
+  DO NOTHING`: two simultaneous first calls create one account. The email is not copied.
+  User deleted or disabled → `403 account_missing` (an old token cannot recreate a deleted
+  account); email not verified → **`403 email_not_verified`**; admin API unreachable →
+  `503 auth_admin_unavailable`.
+* **`app/services/keycloak_admin.py`**: Keycloak admin API client (`get_user`,
+  `delete_user`, `logout`) authenticated as the service account `cardioanalysis-admin`
+  (`client_credentials`, `manage-users` only). Its token is cached until 30 s before expiry
+  and renewed once on a 401; the secret is never logged.
+* **Suspension and rejection end the Keycloak sessions**: `POST …/suspend`, `…/reject` and
+  the bulk route log the user out of Keycloak. New field **`sessions_revoked`** (`true` /
+  `false`, `null` for other actions); the status change is kept if the logout fails.
+
+### Changed — Account deletion uses Keycloak (K3)
+
+* Step 3 of the erasure now deletes the **Keycloak user** instead of the Supabase Auth user
+  (GoTrue client removed). Same errors: `502 auth_deletion_failed` (call again),
+  `503 auth_admin_unavailable`.
+* **Configuration**: `KEYCLOAK_ADMIN_CLIENT_ID` (default `cardioanalysis-admin`) and
+  `KEYCLOAK_ADMIN_CLIENT_SECRET` replace `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`
+  (removed): the API no longer depends on Supabase.
+
+### Added — Consents (#29)
+
+* **Migrations `A003__app_settings.sql`** (settings table, one JSON value per key, with the
+  `consent_versions` setting: version in force of each document, `2026-12` for now) and
+  **`A004__consents.sql`** (append-only history of agreements: a trigger refuses any
+  `UPDATE`; rows deleted with the account by `ON DELETE CASCADE`).
+* **`GET /v1/me/consents`** (any status): current state of the five documents (`age_18`,
+  `terms`, `health_data` required; `contact`, `newsletter` optional) with `up_to_date`, and
+  the full history, newest first.
+* **`POST /v1/me/consents`** (pending, approved): `{type, granted, version}`. A change adds a
+  row dated by the server (`source` `profile`, or `reconsent` for a new version of the
+  document); repeating the current state writes nothing. Errors: `409 use_account_deletion`
+  (withdrawing a required agreement), `422 consent_version_mismatch` (version not in force),
+  `503 consent_versions_unavailable` (setting missing).
+* Tests: `tests/test_consents.py` (rules and routes, in-memory fakes) and
+  `tests/test_consents_integration.py` (append only, trigger, order, cascade).
+
+### Added — Features (#23)
+
+* **Migration `A005__features.sql`**: tables `features` (key, label, state `off` / `admin` /
+  `beta` / `all`, `requires`, `locked`) and `feature_overrides` (per-account `enabled`,
+  deleted with the account or the feature by `ON DELETE CASCADE`). Seeded with the site's
+  menu, every feature `off` except **`data.export`** (`all`, locked). A database constraint
+  keeps a locked feature `all`.
+* **Access rule** (`app/services/features.py`, `is_enabled`): locked → open; account not
+  approved → closed; per-account override → wins; `admin` → administrators only; `beta` and
+  `all` → every approved account. An unknown key counts as `off`.
+* **`require_feature(key)`** dependency (`app/dependencies.py`) for business routes:
+  `403 feature_disabled` when the feature is closed for the account. A test checks that no
+  administration or account / GDPR route depends on a feature.
+* **`GET /v1/me/features`** (approved): features the user can use, with a `beta` badge.
+* **`/v1/admin/features`**: list (states and overrides), `PUT /{key}` (state),
+  `PUT` / `DELETE /{key}/overrides/{user_id}`. Errors: `404 feature_not_found`,
+  `404 account_not_found`, `409 feature_locked`. Every change is journaled in the same
+  transaction (`feature.update`, `feature.override.set`, `feature.override.delete`).
+* Tests: `tests/test_features.py` (rule, dependency, guard, routes, in-memory fakes) and
+  `tests/test_features_integration.py` (seed, constraints, journal, overrides, cascade).
+
+### Added — Beta survey (#28)
+
+* **Migration `A006__beta_survey.sql`**: table `beta_survey_responses` (one row per user:
+  `survey_version`, `answers` JSON object, `submitted_at`, `updated_at`), deleted with the
+  account by `ON DELETE CASCADE`, and the `survey_version` setting (`2026-12`).
+* **Versioned questions** (`app/services/beta_survey.py`): one Pydantic model per survey
+  version (`2026-12`: source, sports, weekly hours, practice, sensors, HRV tracking,
+  goals — no health question). Every question is optional; answers are stable codes;
+  unknown questions or choices and broken rules (two goals at most, `none` alone,
+  free texts only with `other`…) are refused.
+* **`GET` / `PUT` / `DELETE /v1/me/beta-survey`** (pending, approved): version in force and
+  answers, create or replace (`submitted_at` kept), delete (idempotent). Errors: `422`
+  (answers, standard validation format, input not echoed), `422 survey_version_mismatch`,
+  `503 survey_unavailable`. Not gated by a feature (part of the sign-up). Collected after
+  the e-mail verification, at the first login (the account is `pending`).
+* **`GET /v1/admin/accounts/{user_id}`**: new field `beta_survey` (answers, or `null`);
+  not in the account list. `GET /v1/me` never returns the answers.
+* Tests: `tests/test_beta_survey.py` (rules, routes) and
+  `tests/test_beta_survey_integration.py` (setting, replace, one row, check constraint,
+  cascade); admin detail and `/v1/me` tests.
+
+### Added — E-mails sent by the API (#26)
+
+* **`app/services/mailer.py`**: SMTP sending with `smtplib`, one connection per e-mail,
+  certificates verified. `SMTP_SECURITY`: `ssl` (465), `starttls` (587) or `none` (local
+  Mailpit only: a password over an unencrypted connection is refused). Text and HTML parts,
+  `Reply-To`, `Auto-Submitted: auto-generated`, one e-mail per recipient. The password is
+  never logged nor printed.
+* **`app/services/mail_templates.py`**: French e-mails from the mock-ups (prompt 16 ter):
+  account opened, request not accepted, new request (administrator), registration reopened
+  (waiting list, used by #24). Display names escaped in HTML; subject kept on one line.
+* **`app/services/notifications.py`**, sent after the response (`BackgroundTasks`):
+  approve and reject (single and bulk) tell the user; a new `pending` account at its first
+  call tells `MAIL_ADMIN_TO`. The user's address is read from Keycloak when sending, never
+  stored. A failure is logged (kind and error type only) and never cancels the action.
+* **Configuration**: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`,
+  `SMTP_PASSWORD`, `SMTP_SENDER`, `SMTP_SENDER_NAME`, `MAIL_REPLY_TO`, `MAIL_ADMIN_TO`,
+  `APP_URL`. No SMTP host → no e-mail.
+* **`IdentityUser.email`**: read from Keycloak for sending only.
+* Tests: `tests/test_mailer.py` (connection modes, refusals, headers, templates,
+  notifications, routes, first call); every test uses an in-memory fake mailer
+  (`tests/conftest.py`), so no test can send a real e-mail.
+
+### Added — Registration periods, cap and `/v1/public/registration` (#25)
+
+* **Migration `A007`**: `registration` setting in `app_settings` (`open`, `closes_at`,
+  `max_accounts`, `approval_mode`), **closed by default** with manual approval. Existing
+  accounts are not affected.
+* **`app/services/registration.py`**: the rule (`refusal`): closed when the switch is off or
+  the closing date past; full when the accounts holding a place (every status but
+  `rejected`) reach the cap. A missing or unreadable value means closed.
+* **First call**: no account while registration is closed (checked before asking Keycloak)
+  or full → **`403 registration_closed` / `403 registration_full`**; the Keycloak identity
+  is kept, and the user's next call after a reopening creates the account. The cap is
+  checked in the same transaction as the creation, under an advisory lock: concurrent first
+  calls never exceed it. Automatic approval creates the account `approved` and sends
+  « compte ouvert » to the user and « Nouveau compte bêta ouvert » to `MAIL_ADMIN_TO`.
+* **`GET /v1/public/registration`** (no token): `open`, `reason` (`closed` / `full`),
+  `closes_at` while open; the number of places is never given.
+* **`GET` / `PUT /v1/admin/settings/registration`**: whole setting (every field required),
+  places taken and effective state; each change journaled (`registration.update`, previous
+  and new value).
+* **Rate limit on `/v1/public/*`**: in-memory sliding window per client address,
+  `PUBLIC_RATE_LIMIT_PER_MINUTE` (default 30) → `429 rate_limited` with `Retry-After`.
+* Keycloak's own registration switch is not changed by the API (its service account keeps
+  `manage-users` only): it is opened and closed by hand, alongside.
+* Tests: `tests/test_registration.py` (rule, public route, settings, rate limit),
+  `tests/test_first_login.py` (barrier, approval modes), `tests/test_mailer.py`,
+  `tests/test_registration_integration.py` (setting and journal, cap, eight concurrent first
+  calls for three places). Unit tests start with registration open (`tests/conftest.py`).
+
+### Added — Waiting list `/v1/public/waitlist` (#24)
+
+* **Migration `A008`**: `waitlist` table (`email` primary key, stored in lower case,
+  `consent_at`, `notified_at` = sending in progress). No link to an account.
+* **`POST /v1/public/waitlist`** (no token, public rate limit): `{"email", "consent": true}`
+  while registration is closed or full → **`202 {"status": "accepted"}`, the same answer
+  for a new or an already listed address** (no enumeration; asking again renews the
+  consent). Registration open → `409 registration_open`. `consent` missing or not `true`,
+  or an invalid address → `422`. List full (`WAITLIST_MAX_ENTRIES`, default 10000) → same
+  answer, address not added (logged without it).
+* **`GET /v1/admin/waitlist`**: count, retention and export of the addresses.
+  **`DELETE /v1/admin/waitlist/{email}`**: deletion on request (`waitlist.delete`).
+* **`POST /v1/admin/waitlist/notify`**: only while registration is open (otherwise
+  `409 registration_closed` / `registration_full`), and with SMTP configured (otherwise
+  `503 mailer_unavailable`). The addresses are claimed in one transaction and journaled as a
+  count (`waitlist.notify`); after the response, « Les inscriptions à la bêta cardioanalysis
+  sont ouvertes » is sent to each, and each address is **deleted once its e-mail has left**.
+  Failed addresses stay for the next notify; a claim interrupted by a crash is retried
+  after an hour.
+* **Retention**: an address never notified is deleted after `WAITLIST_RETENTION_DAYS`
+  (default 365), purged whenever the list is read or written. No address in the logs or
+  the journal.
+* Tests: `tests/test_waitlist.py` (address check, same answer, consent, rate limit,
+  administration, notify and failures, logs without addresses),
+  `tests/test_waitlist_integration.py` (renewal, CHECK, cap, retention, claims, deletion
+  after sending with the mailer mocked).
+
+### Changed — Dependencies
+
+* **cardiolab ≥ 0.6.0** (was 0.3.0): erasure of a user's data, used by the account deletion.
+* `filelock` 4.3.3 (development, through `pre-commit`): fixes known vulnerabilities.
+
+### Changed — Documentation
+
+* **README** reorganised: overview, architecture, authentication and authorization, local
+  setup, configuration, API reference (with features), migrations, tests, CI/CD. The Docker
+  example maps port `8001` (Keycloak uses `8080` locally).
+
+### Changed — Tests
+
+* **`tests/tokens.py`**: throwaway RSA key pair, fake JWKS client and Keycloak-shaped token
+  factory; installed for every test by `tests/conftest.py`, so unit tests never need Keycloak.
+* New unit tests: token signed by another key, unknown key id, HS256 token keyed with the
+  public key, unsigned token (`alg: none`), wrong issuer or audience, missing required
+  claims, ID/refresh token types, JWKS unreachable (503), issuer not configured (503).
+* **`tests/test_keycloak_integration.py`** (marker `keycloak`, deselected by default,
+  `pytest -m keycloak`): real access, ID and refresh tokens of a throwaway Keycloak user;
+  with the real admin API, first call (pending account), `DELETE /v1/me` (user gone from
+  Keycloak, login refused, old token gets `account_missing`) and suspension (refresh token
+  refused).
+* K3 unit tests: `tests/test_keycloak_admin.py` (requests, token cache, errors, secret never
+  logged), `tests/test_first_login.py`, session revocation in `tests/test_admin_api.py`,
+  first call and race between two connections in `tests/test_accounts_integration.py`.
+* **`tests/conftest.py`**: starts the Postgres of the local `identity/` stack (instead of
+  Supabase's `db` + `supavisor`), and Keycloak too for `-m keycloak`; stops only what it
+  started. `IDENTITY_DIR` / `IDENTITY_ENV_FILE` replace `SUPABASE_DIR` / `SUPABASE_ENV_FILE`.
+
+### Removed — Supabase stack (K5)
+
+* **`example/auth/`**: the self-hosted Supabase stack added in 0.2.0 is removed, now that
+  data and accounts run on PostgreSQL + Keycloak in every environment.
+
+## [0.2.0] - 2026-11-03
 
 Content of milestone **V-0.2.0**: authentication with a self-hosted Supabase.
 

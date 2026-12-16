@@ -5,24 +5,35 @@ Activated automatically when ``DB_HOST_TEST`` is present in the environment
 Uses an isolated ``_cardioanalysis_test_user_profiles`` table, created before
 and dropped after each test — the real ``user_profiles`` table is never
 touched. User ids are random test UUIDs, unrelated to any real account.
+Accounts come from an in-memory fake (every user approved): the accounts table
+has its own integration tests (``test_accounts_integration.py``).
 """
 
 import os
-import time
 import uuid
 
-import jwt
 import psycopg2
 import pytest
 from cardiolab.database.repository import HRVRepository
 from fastapi import status
 from fastapi.testclient import TestClient
 
-from app.auth import dependency as auth_dependency
+from app.dependencies import get_accounts
+from app.main import app
 from app.routers import auth as auth_router
+from tests.fakes import FakeAccountRepository, make_account
+from tests.tokens import make_token
 
 _TEST_TABLE = "_cardioanalysis_test_user_profiles"
-_TEST_SECRET = "integration-test-secret-32-characters+"  # noqa: S105
+
+
+class _EveryoneApproved(FakeAccountRepository):
+    """Fake account store in which any user has an approved account."""
+
+    def get(self, user_id: str):
+        """Return an approved account for any user id."""
+        return make_account(user_id)
+
 
 _integration_skipif = pytest.mark.skipif(
     not os.getenv("DB_HOST_TEST"),
@@ -67,23 +78,10 @@ def _drop_test_table() -> None:
         conn.close()
 
 
-def _make_token(sub: str) -> str:
-    """Build a JWT signed with the test secret, mirroring Supabase's claims."""
-    payload = {
-        "sub": sub,
-        "aud": "authenticated",
-        "role": "authenticated",
-        "email": f"{sub}@example.com",
-        "iat": int(time.time()),
-        "exp": int(time.time()) + 3600,
-    }
-    return jwt.encode(payload, _TEST_SECRET, algorithm="HS256")
-
-
 @pytest.mark.integration
 @_integration_skipif
 class TestMeWithRealDatabase:
-    """Integration tests for GET /me against a real, isolated Postgres table."""
+    """Integration tests for GET /v1/me against a real, isolated Postgres table."""
 
     @pytest.fixture(autouse=True)
     def _setup_and_teardown(self, monkeypatch: pytest.MonkeyPatch):
@@ -92,13 +90,14 @@ class TestMeWithRealDatabase:
         with _repo_from_test_env(user_profiles_table_name=_TEST_TABLE) as repo:
             repo.create_user_profiles_table()
 
-        monkeypatch.setattr(auth_dependency, "SUPABASE_JWT_SECRET", _TEST_SECRET)
         monkeypatch.setattr(
             auth_router,
             "get_repository",
             lambda: _repo_from_test_env(user_profiles_table_name=_TEST_TABLE),
         )
+        app.dependency_overrides[get_accounts] = lambda: _EveryoneApproved()
         yield
+        app.dependency_overrides.pop(get_accounts, None)
         _drop_test_table()
 
     def test_me_returns_profile_saved_in_the_real_database(
@@ -118,8 +117,8 @@ class TestMeWithRealDatabase:
                 weight_kg=62,
             )
 
-        token = _make_token(sub=user_id)
-        response = client.get("/me", headers={"Authorization": f"Bearer {token}"})
+        token = make_token(sub=user_id)
+        response = client.get("/v1/me", headers={"Authorization": f"Bearer {token}"})
 
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
@@ -132,8 +131,8 @@ class TestMeWithRealDatabase:
     ) -> None:
         """A user with no row in the (empty) test table gets profile: null."""
         user_id = str(uuid.uuid4())
-        token = _make_token(sub=user_id)
-        response = client.get("/me", headers={"Authorization": f"Bearer {token}"})
+        token = make_token(sub=user_id)
+        response = client.get("/v1/me", headers={"Authorization": f"Bearer {token}"})
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["profile"] is None

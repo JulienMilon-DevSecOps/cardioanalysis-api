@@ -9,141 +9,565 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api/-/blob/main/LICENCE)
 
-REST API exposing the [cardiolab](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardiolab) HRV analysis toolkit as an HTTP service.
+REST API of the **cardioanalysis** platform, which tracks heart rate variability (HRV) for fitness and training.
 
-Built with **FastAPI** and **Python 3.13**. Designed as a thin routing and validation layer on top of cardiolab — all scientific computation stays in the library.
+The API does two jobs:
+- it exposes the [cardiolab](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardiolab) analysis library over HTTP;
+- it handles what a multi-user service needs around that library: accounts and beta access, administration, GDPR consents and rights, and features that can be switched on and off without a deployment.
 
-## Requirements
+It is built with **FastAPI** and **Python 3.13**, on **PostgreSQL** and **Keycloak**. The API is a thin layer that validates and routes requests; all scientific computation stays in cardiolab.
 
-- Python 3.13+
-- A Supabase instance (Auth + PostgreSQL), self-hosted or not — see [`example/auth/`](example/auth/)
-- cardiolab >= 0.3.0
+## Contents
 
-## Installation
+1. [Overview](#overview)
+2. [Architecture](#architecture)
+3. [Authentication and authorization](#authentication-and-authorization)
+4. [Getting started (local)](#getting-started-local)
+5. [Configuration](#configuration)
+6. [API reference](#api-reference)
+7. [Database and migrations](#database-and-migrations)
+8. [Tests](#tests)
+9. [Development](#development)
+10. [CI/CD and Docker image](#cicd-and-docker-image)
+11. [Roadmap](#roadmap)
+12. [License](#license)
 
-Dependencies are managed with [uv](https://docs.astral.sh/uv/) (version `0.13.6`, same as the CI). uv installs Python 3.13 itself if needed (`.python-version`).
 
-```bash
-# Development: creates .venv with runtime dependencies + the "dev" group
-# (pytest, pytest-cov, httpx2, ruff), exactly as pinned in uv.lock
-uv sync
+## Overview
 
-# Runtime only (no dev tools), as in the Docker image
-uv sync --no-dev
+| Component | Role |
+|---|---|
+| **cardioanalysis-api** (this repository) | HTTP API: accounts, rights, consents and features today; HRV endpoints from v0.4.0 |
+| [**cardiolab**](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardiolab) | Python library: sensor parsers (Polar, Garmin, HRV4Training, Apple Health), HRV protocols, scores and database access |
+| **Keycloak** | Identity provider: accounts, login, password policy, e-mail verification and sessions. It issues the access tokens |
+| **PostgreSQL** | A single database with a `cardioanalysis` schema. It holds both the API's tables and cardiolab's tables, linked by the Keycloak user id |
+| Web front (planned) | Logs in through Keycloak and calls this API |
+
+Available today (v0.3.0):
+- **Accounts**: an account is created at the user's first call, then an administrator approves it (beta).
+- **Administration**, with an audit journal.
+- **Account deletion** (right to erasure).
+- **Consents**, dated and versioned.
+- **Beta survey**: optional and kept apart from the account.
+- **Registration periods**: closing date, cap on accounts, manual or automatic approval.
+- **Waiting list** while registration is closed or full.
+- **E-mails**: account opened, request not accepted, registration open again; new request for the administrator.
+- **Feature flags**.
+
+The HRV endpoints (import, measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
+
+
+## Architecture
+
+### Layers
+
+```
+Client ── Authorization: Bearer <access token>
+  │
+  ▼
+app/main.py            FastAPI application, routers under /v1 (/health at the root)
+  │
+  ├─ app/auth/           verify the Keycloak access token (RS256, cached public keys)  → 401 / 503
+  ├─ app/dependencies.py token → account → status / admin role / feature               → 403
+  ├─ app/routers/        HTTP only: validate input (schemas), call a service, map errors to HTTP
+  ├─ app/schemas/        Pydantic request and response models
+  └─ app/services/       business rules (pure functions), SQL repositories, cardiolab, Keycloak admin API
+        │
+        ├── PostgreSQL
+        ├── cardiolab
+        └── Keycloak admin API (service account)
 ```
 
-Dependencies are declared in `pyproject.toml` (`[project].dependencies`, `[project.optional-dependencies]` for extras, `[dependency-groups]` for dev tools) and pinned in `uv.lock`, which is committed. Never edit `uv.lock` by hand: use `uv add`, `uv remove` or `uv lock`.
+Rules between layers:
+- A router never runs SQL and never imports cardiolab.
+- A service never handles HTTP.
+- Only `app/config.py` reads the environment.
+
+Each business rule is a pure function, so it can be tested without a database. Examples: account status transitions, consent changes and feature access. Each table has a repository class, which unit tests replace with an in-memory fake.
+
+### Project structure
+
+```
+cardioanalysis-api/
+├── app/
+│   ├── main.py               # FastAPI app, router registration (/v1 prefix)
+│   ├── config.py             # Settings from environment variables / .env (ENV_FILE)
+│   ├── auth/                 # Access token verification → CurrentUser (get_current_user)
+│   ├── dependencies.py       # get_account (+ first call), require_status, require_admin, require_feature
+│   ├── routers/              # HTTP endpoints, no business logic
+│   │   ├── health.py         #   GET /health
+│   │   ├── auth.py           #   /v1/me (read, update, onboarding, delete)
+│   │   ├── consents.py       #   /v1/me/consents
+│   │   ├── beta_survey.py    #   /v1/me/beta-survey
+│   │   ├── features.py       #   /v1/me/features, /v1/admin/features
+│   │   ├── registration.py   #   /v1/public/registration, /v1/admin/settings/registration
+│   │   ├── waitlist.py       #   /v1/public/waitlist, /v1/admin/waitlist
+│   │   ├── admin.py          #   /v1/admin (accounts, status changes, deletion, journal)
+│   │   └── erasure.py        #   Account deletion shared by /me and /admin
+│   ├── schemas/              # Pydantic models: request/response contracts
+│   ├── services/             # Application logic, the only layer that imports cardiolab
+│   │   ├── db.py             #   PostgreSQL connection, cardiolab repository
+│   │   ├── accounts.py       #   accounts table, status transitions
+│   │   ├── first_login.py    #   Account created at the first call (checked with Keycloak)
+│   │   ├── keycloak_admin.py #   Keycloak admin API client (service account)
+│   │   ├── mailer.py         #   SMTP sending (ssl / starttls / none)
+│   │   ├── mail_templates.py #   Content of the e-mails (French)
+│   │   ├── notifications.py  #   Which e-mail after which action
+│   │   ├── account_deletion.py # Erasure: cardiolab data, account, Keycloak user
+│   │   ├── audit.py          #   Administration journal
+│   │   ├── consents.py       #   Consent rules and history
+│   │   ├── settings.py       #   app_settings table
+│   │   ├── beta_survey.py    #   Beta survey: versioned questions, answers
+│   │   ├── features.py       #   Feature access rule, states and overrides
+│   │   ├── registration.py   #   Registration periods: open, closing date, cap
+│   │   ├── rate_limit.py     #   Per-address limit of the public routes
+│   │   ├── waitlist.py       #   Waiting list: retention, claims, sending
+│   │   └── migrations.py     #   Migration discovery and runner
+│   ├── migrations/           # SQL migrations of the API's tables (A<nnn>__*.sql)
+│   ├── migrate.py            # Command line: python -m app.migrate
+│   └── accounts.py           # Command line: python -m app.accounts (first administrator)
+├── tests/                    # Unit, integration and end-to-end tests (see Tests)
+├── Dockerfile                # Production image (multi-stage, non-root)
+├── .gitlab-ci.yml            # Centralised pipeline (component python-fastapi)
+├── pyproject.toml, uv.lock   # Dependencies; ruff, pytest and coverage settings
+├── .env.example              # Configuration template (fictitious values)
+└── CHANGELOG.md
+```
+
+
+## Authentication and authorization
+
+### Tokens
+
+A **Keycloak realm** handles accounts, login, password policy, brute-force protection and e-mail verification. The API never sees a password.
+
+1. The user logs in with Keycloak. The web front uses the authorization code flow with PKCE.
+2. Keycloak issues a short-lived **access token** (a JWT signed with RS256, valid 5 minutes) and a single-use refresh token.
+3. The client calls the API with `Authorization: Bearer <access token>`.
+4. The API verifies the token **locally**. It fetches the realm's public keys once from the JWKS endpoint and caches them, so it does not call Keycloak on each request. It refetches them once when Keycloak rotates its keys. It checks:
+   - the algorithm: RS256 only, which rules out `HS256` and `none` confusion attacks;
+   - the signature;
+   - the issuer (`iss`);
+   - the audience (`aud` = `cardioanalysis-api`);
+   - the token type: an access token, not an ID or refresh token;
+   - the expiry.
+
+   An invalid token gets `401`. If the keys cannot be fetched, the API answers `503 auth_unavailable`.
+5. The API identifies the user by the token's `sub` claim (the Keycloak user id), **never** by an id in the path or query. Only `/v1/admin/...` routes take an account id.
+
+### From token to rights
+
+Each protected route runs these checks in order:
+
+| Step | Where | Refusal |
+|---|---|---|
+| **Account**: the `accounts` row for `sub` (see [First call](#first-call)) | `get_account` | `403 account_missing`, `403 email_not_verified` |
+| **Status**: `pending` → `approved` / `rejected`, and `approved` ⇄ `suspended`. It is read from the database on every request, so a suspension applies at once | `require_status` | `403 account_<status>` |
+| **Role**: `user` or `admin`. It is read from `accounts.role`, never from the token | `require_admin` | `403 admin_only` |
+| **Feature**: the feature's state and any per-account override | `require_feature(key)` | `403 feature_disabled` |
+
+The API also calls Keycloak's **admin API** through a service account that only has the `manage-users` role. It uses this to:
+- check a user at their first call;
+- delete a user when their account is deleted;
+- end a user's sessions when the account is suspended or rejected.
+
+### First call
+
+The account is created the first time a user calls a protected route, **if registration is open** (see [Registration periods](#registration-periods)); otherwise `403 registration_closed` or `403 registration_full`, and nothing is created. The API then asks Keycloak once whether the user still exists, is enabled and has verified their e-mail:
+
+- **Yes**: the API creates a user account, `pending` (or `approved` with automatic approval), named after the Keycloak first name (`Utilisateur` if that name is empty), and records it in the journal (`account.create`, source `first_login`). If two first calls arrive at the same time, only one account is created.
+- **User deleted or disabled**: `403 account_missing`, and nothing is created. This means a token issued before a deletion cannot bring the account back.
+- **E-mail not verified**: `403 email_not_verified`.
+- **Keycloak's admin API unreachable**: `503 auth_admin_unavailable`.
+
+The e-mail is never copied into the database. After the first call, Keycloak is not called again.
+
+
+## Getting started (local)
+
+### Requirements
+
+- [uv](https://docs.astral.sh/uv/) `0.13.6`. It installs Python 3.13 if needed.
+- Docker, to run PostgreSQL and Keycloak locally.
+- A **PostgreSQL 17** database, with a `cardioanalysis` schema owned by the application role.
+- A **Keycloak 26** realm `cardioanalysis` with these clients:
+  - `cardioanalysis-api`: bearer-only, gives the token audience;
+  - `cardioanalysis-admin`: service account with the `manage-users` role and the `kc-admin-api` scope;
+  - for manual tests, a public client that allows direct grants.
+
+The maintainer's stack (Docker Compose and a versioned realm) lives in a private infrastructure repository. The tests expect it next to this one; set its path with `IDENTITY_DIR` (see [Configuration](#configuration)).
+
+### Install and run
+
+```bash
+uv sync                                   # .venv with runtime + dev dependencies, as pinned in uv.lock
+cp .env.example .env                      # then fill in the database and Keycloak settings
+uv run python -m app.migrate --status     # list the pending API migrations
+uv run python -m app.migrate              # apply them
+uv run uvicorn app.main:app --reload --port 8001
+```
+
+- Interactive documentation: `http://localhost:8001/docs`. Use *Authorize* with a Keycloak access token.
+- Health check: `curl http://localhost:8001/health`.
+- To use another environment file: `ENV_FILE=.env.other uv run uvicorn app.main:app --port 8001`.
+
+### First administrator
+
+No API route can grant the admin role. The first administrator of an environment is created from the command line, by someone who already has access to the database (same `DB_*` settings as the API). `<user_id>` is the Keycloak user id, i.e. the token's `sub`:
+
+```bash
+uv run python -m app.accounts create <user_id> --display-name <name> --status approved --role admin
+uv run python -m app.accounts set-role <user_id> admin|user
+uv run python -m app.accounts list [--status pending]
+```
+
+`create` and `set-role` are recorded in the administration journal with source `cli`.
 
 
 ## Configuration
 
-The application is configured through environment variables. Locally, they are read from a `.env` file at the project root (never committed):
+Settings are environment variables. They are read from `.env` at the project root, or from the file named by `ENV_FILE`. A `.env` file is never committed; `.env.example` holds fictitious values.
 
-```bash
-cp .env.example .env
-```
-
-| Variable | Description | Example |
+| Variable | Description | Default / example |
 |----------|-------------|---------|
-| `DB_HOST` | PostgreSQL host of the application database | `localhost` |
-| `DB_PORT` | PostgreSQL port | `5432` |
-| `DB_NAME` | Database name | `cardioanalysis_database` |
-| `DB_USER` | Database user | `user` |
-| `DB_PASSWORD` | Database password | — |
-| `SUPABASE_URL` | URL of the Supabase API gateway | `http://localhost:8000` |
-| `SUPABASE_JWT_SECRET` | `JWT_SECRET` of the Supabase stack, used to verify access tokens (HS256) | — |
-| `DB_HOST_TEST`, `DB_PORT_TEST`, `DB_NAME_TEST`, `DB_USER_TEST`, `DB_PASSWORD_TEST` | Test database for integration tests (see [Development](#development)) | `localhost`, `5432`… |
-| `ENV_FILE` | Alternative env file to load instead of `.env` | `.env.nas` |
-| `SUPABASE_DIR`, `SUPABASE_ENV_FILE` | Local Supabase stack started by `tests/conftest.py` for integration tests (folder relative to the project root, env file relative to that folder). Defaults: `../cardioanalysis-supabase-local-nas`, `local/.env` | `local/auth`, `.env` (stack from `example/auth`) |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Application database, accessed with the role that owns the application schema | `localhost`, `5432`… |
+| `DB_SCHEMA` | Application schema: the API tables and the migration tracking table | `cardioanalysis` |
+| `KEYCLOAK_ISSUER` | Realm URL, exactly as in the tokens' `iss` claim. Public keys are read from `{issuer}/protocol/openid-connect/certs`. If empty, protected routes answer `503` | `https://auth.example.com/realms/cardioanalysis` |
+| `KEYCLOAK_AUDIENCE` | Audience the access tokens must carry | `cardioanalysis-api` |
+| `KEYCLOAK_ADMIN_CLIENT_ID`, `KEYCLOAK_ADMIN_CLIENT_SECRET` | The API's service account (`client_credentials`, `manage-users` role only). The secret is never logged or returned. If it is empty, first calls, deletions and suspensions answer `503 auth_admin_unavailable` | `cardioanalysis-admin`, — |
+| `DB_HOST_TEST`, `DB_PORT_TEST`, `DB_NAME_TEST`, `DB_USER_TEST`, `DB_PASSWORD_TEST`, `DB_SCHEMA_TEST` | Database for the integration tests. Never point it at a real database | — |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` | SMTP server of the API's e-mails (see [E-mails](#e-mails)). `SMTP_SECURITY`: `ssl` (port 465), `starttls` (587) or `none` (local Mailpit only, no password). Empty host → no e-mail is sent | `smtp.example.com`, `465`, `ssl` |
+| `SMTP_USER`, `SMTP_PASSWORD` | SMTP account. The password is never logged; it is refused over `none` | —, — |
+| `SMTP_SENDER`, `SMTP_SENDER_NAME` | Sender address and display name | `no-reply@example.com`, `cardioanalysis` |
+| `MAIL_REPLY_TO` | Where replies go (a mailbox someone reads) | `contact@example.com` |
+| `MAIL_ADMIN_TO` | Recipient of the « new request » notification; empty → none | `admin@example.com` |
+| `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
+| `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, run uvicorn with `--proxy-headers` | `30` |
+| `WAITLIST_RETENTION_DAYS` | Days after which a waiting-list address never notified is deleted | `365` |
+| `WAITLIST_MAX_ENTRIES` | Maximum size of the waiting list; past it, new addresses are not added (same answer) | `10000` |
+| `ENV_FILE` | Env file to load instead of `.env` | `.env` |
+| `IDENTITY_DIR`, `IDENTITY_ENV_FILE` | Local Docker Compose stack (Postgres + Keycloak) that the tests start. The folder is relative to the project root; the env file is relative to that folder | `../cardioanalysis-supabase-local-nas/identity`, `.env` |
 
-> With a self-hosted Supabase, the port exposed on the host is the Supavisor pooler's: the user must be in the `<role>.<POOLER_TENANT_ID>` format.
+The application version shown by `/health` and OpenAPI is taken from `version` in `pyproject.toml`.
 
-### Self-hosted Supabase (authentication and database)
 
-The API verifies JWTs issued by Supabase Auth and stores its data in Supabase's PostgreSQL. A ready-to-deploy self-hosted Supabase stack (Docker Compose, no secrets included) is provided in [`example/auth/`](example/auth/). Its guide, [`example/auth/README.md`](example/auth/README.md) (in French), covers key generation, start modes (full, minimal without Studio, pgAdmin), user creation, connecting this API, running the stack only for tests or permanently, and server security.
+## API reference
 
-The application version (`/health`, OpenAPI docs) is not configured: it comes from `version` in `pyproject.toml`.
+Business routes are under `/v1`. `/health` stays at the root. The full, always up-to-date contract is the OpenAPI documentation at `/docs`.
 
-## Running
+### Current user
+
+| Method | Endpoint | Account status | Description |
+|--------|----------|----------------|-------------|
+| GET    | `/health` | — (public) | Health check and version |
+| GET    | `/v1/me` | any | The user (`id`, `email`), their account (`status`, `role`, `display_name`, `onboarding_completed`) and HRV profile. Rejected and suspended accounts get only their status (`profile: null`) |
+| PATCH  | `/v1/me` | approved | Change the display name: `{"display_name": "..."}`, 1–50 characters. E-mail and password are changed in Keycloak |
+| POST   | `/v1/me/onboarding/complete` | approved | Record that the user has seen the welcome screens (applies to all devices) → `204` |
+| DELETE | `/v1/me` | any (a valid token is enough) | Delete the account, all its data and the login → `204` (see [Account deletion](#account-deletion)) |
+| GET    | `/v1/me/consents` | any | Current state of every agreement, with the full history (see [Consents](#consents)) |
+| POST   | `/v1/me/consents` | pending, approved | Agree to or withdraw one document, e.g. `{"type": "newsletter", "granted": true, "version": "2026-12"}` → the new state |
+| GET    | `/v1/me/beta-survey` | pending, approved | Survey version to answer and the user's answers, or `null` (see [Beta survey](#beta-survey)) |
+| PUT    | `/v1/me/beta-survey` | pending, approved | Create or replace the answers: `{"version": "2026-12", "answers": {"source": "linkedin", "sports": ["trail"]}}` |
+| DELETE | `/v1/me/beta-survey` | pending, approved | Delete the answers → `204` (safe to repeat) |
+| GET    | `/v1/me/features` | approved | Features the user can use, e.g. `{"features": [{"key": "readiness", "beta": false}, …]}`. The front builds its menu from this list (see [Features](#features)) |
+
+### Administration
+
+These routes are reserved to **approved** accounts whose `accounts.role` is `admin`. No route returns health data: no measurement, score or HRV profile. Every change is recorded in the journal, in the same transaction as the change.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/v1/admin/accounts?status=&q=&limit=&offset=` | List accounts, oldest first. `q` searches the display name and the start of the user id; e-mails stay in Keycloak. `limit` is 1–200 (default 50) |
+| GET    | `/v1/admin/accounts/{user_id}` | One account, with who last changed its status and its answers to the beta survey (`beta_survey`, or `null`) |
+| POST   | `/v1/admin/accounts/{user_id}/approve` · `/reject` · `/suspend` · `/reactivate` | Change the status. `/reject` and `/suspend` also end the user's Keycloak sessions (`sessions_revoked`) |
+| POST   | `/v1/admin/accounts/bulk` | `{"ids": [...], "action": "approve"}` with 1–100 ids. Each account is processed independently, with one result per id |
+| DELETE | `/v1/admin/accounts/{user_id}` | Delete an account, its data and its login → `204`. `404` if nothing exists for this id; on one's own account → `409 own_account` |
+| GET    | `/v1/admin/features` | Every feature, with its state, label, `requires`, `locked` and per-account overrides |
+| PUT    | `/v1/admin/features/{key}` | Set the state: `{"state": "off" \| "admin" \| "beta" \| "all"}`. It applies from the next request |
+| PUT    | `/v1/admin/features/{key}/overrides/{user_id}` | `{"enabled": true \| false}`: open or close a feature for one account |
+| DELETE | `/v1/admin/features/{key}/overrides/{user_id}` | Remove the override → `204`. Safe to repeat |
+| GET    | `/v1/admin/settings/registration` | Registration setting, places taken (`occupied`: every status but `rejected`) and the effective state, as the site shows it |
+| PUT    | `/v1/admin/settings/registration` | Replace the whole setting: `{"open": true, "closes_at": "2026-12-31T23:00:00Z" \| null, "max_accounts": 100 \| null, "approval_mode": "manual" \| "auto"}`. Every field is required; `closes_at` needs a time zone |
+| GET    | `/v1/admin/waitlist` | Waiting list: `count`, `retention_days` and the addresses (`email`, `consent_at`, `notified_at`), oldest first |
+| DELETE | `/v1/admin/waitlist/{email}` | Delete one address (e.g. asked by e-mail) → `204`; `404 not_found` if it is not listed |
+| POST   | `/v1/admin/waitlist/notify` | Only while registration is open: e-mail every address, then delete it → `202 {"queued": n}`. Closed or full → `409 registration_closed` / `registration_full`; no SMTP → `503 mailer_unavailable` |
+| GET    | `/v1/admin/audit?action=&limit=&offset=` | The journal, newest first (`account.*`, `feature.*`, `registration.update`, `waitlist.*`) |
+
+Allowed status transitions are below. Anything else answers `409 invalid_transition`. An administrator cannot change their own status (`409 own_account`).
+
+```
+pending ──approve──► approved ──suspend──► suspended
+   │                     ▲                      │
+   └──reject──► rejected  └──────reactivate─────┘
+```
+
+**Ending sessions.** On `reject` and `suspend`, the API also logs the user out of Keycloak, so their refresh token stops working. `sessions_revoked` is `true` if Keycloak confirmed it and `false` if the call failed. The status change is kept either way, since the API reads the status on every request. Only an access token already issued stays valid, until it expires (5 minutes at most).
+
+### Public
+
+No token. Rate limited per client address (`PUBLIC_RATE_LIMIT_PER_MINUTE`, `429 rate_limited` with `Retry-After`).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/v1/public/registration` | `{"open": true, "reason": null, "closes_at": "…" \| null}`, or `{"open": false, "reason": "closed" \| "full", "closes_at": null}`. The number of places is never given |
+| POST   | `/v1/public/waitlist` | `{"email": "…", "consent": true}` while registration is closed or full → `202 {"status": "accepted"}`, the same for a new or a known address. Open → `409 registration_open` |
+
+### Errors
+
+Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. The front decides what to do from `detail.code`.
+
+| Situation | HTTP status | `detail.code` |
+|---|---|---|
+| Missing, invalid or expired token | 401 | — |
+| No account, and the Keycloak user is deleted or disabled | 403 | `account_missing` |
+| First call with an unverified e-mail | 403 | `email_not_verified` |
+| First call while registration is closed (switch off or closing date past), or full | 403 | `registration_closed`, `registration_full` |
+| Account status not allowed on this route | 403 | `account_pending`, `account_rejected`, `account_suspended` |
+| Not an administrator | 403 | `admin_only` |
+| Feature switched off for this account | 403 | `feature_disabled` |
+| Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found`, `not_found` (waiting list) |
+| Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
+| Deleting the only approved administrator | 409 | `last_admin` |
+| Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
+| Switching off, or overriding, a locked feature | 409 | `feature_locked` |
+| Joining the waiting list while registration is open | 409 | `registration_open` |
+| Notifying the waiting list while registration is closed or full | 409 | `registration_closed`, `registration_full` |
+| Invalid body or parameter | 422 | — |
+| Too many calls to a public route | 429 | `rate_limited` |
+| Consent for a document version that is not in force | 422 | `consent_version_mismatch` |
+| Beta survey: answers for a version that is not in force | 422 | `survey_version_mismatch` |
+| Beta survey: answers not matching the questions (standard validation format, under `body.answers`) | 422 | — |
+| Data deleted but not the Keycloak user (call again) | 502 | `auth_deletion_failed` |
+| Keycloak's public keys unreachable, or Keycloak not configured | 503 | `auth_unavailable` |
+| Keycloak's admin API unreachable or not configured | 503 | `auth_admin_unavailable` |
+| Consent document versions not configured | 503 | `consent_versions_unavailable` |
+| Survey version not configured, or unknown to the API | 503 | `survey_unavailable` |
+| No SMTP settings when notifying the waiting list | 503 | `mailer_unavailable` |
+| Database unreachable | 503 | — |
+
+### Account deletion
+
+This implements the right to erasure (GDPR art. 17). `DELETE /v1/me` (by the user) and `DELETE /v1/admin/accounts/{user_id}` (by an administrator) delete, in this order:
+
+1. All the user's cardiolab data (measurements, sessions, HRV profile), in one transaction.
+2. The `accounts` row. The user's consents, beta survey answers and feature overrides go with it (`ON DELETE CASCADE`). An `account.delete` journal entry records:
+   - who deleted it (`by`: `self` or `admin`);
+   - whether an account existed;
+   - the number of health rows deleted.
+
+   It contains no name and no e-mail.
+3. The Keycloak user, so their login and sessions disappear.
+
+Each step does nothing when its data is already gone, so the call is safe to repeat.
+
+- **If step 3 fails**, the route answers `502 auth_deletion_failed`. Calling again finishes the job: `DELETE /v1/me` only needs a valid token, not an account.
+- **The only approved administrator** cannot be deleted (`409 last_admin`).
+- **A token issued before the deletion** stays valid until it expires, but every route answers `403 account_missing`, because the first-call check refuses to recreate the account.
+
+### E-mails
+
+Keycloak sends the identity e-mails (address verification, forgotten password). The API sends the others, after the response (FastAPI background tasks):
+
+| When | E-mail (French) | To |
+|---|---|---|
+| An administrator approves an account (single or bulk) | « Votre compte cardioanalysis est ouvert » | the user |
+| An administrator rejects an account (single or bulk) | « Votre demande d'accès à la bêta » | the user |
+| A new `pending` account is created at its first call (manual approval) | « Nouvelle demande d'accès à la bêta : <name> » | `MAIL_ADMIN_TO` |
+| A new account is created `approved` at its first call (automatic approval) | « Votre compte cardioanalysis est ouvert » | the user |
+| | « Nouveau compte bêta ouvert : <name> » | `MAIL_ADMIN_TO` |
+| An administrator notifies the waiting list | « Les inscriptions à la bêta cardioanalysis sont ouvertes » | each address of the list |
+
+- **The user's address is never stored.** It is read from Keycloak at the moment of sending. The only stored addresses are those of the [waiting list](#waiting-list), deleted once told.
+- **One e-mail per recipient.** Each one has a text part and an HTML part, a `Reply-To` (`MAIL_REPLY_TO`) and `Auto-Submitted: auto-generated`.
+- **A failed e-mail never cancels the action.** It is logged with its kind and error type only: no address, no user id.
+- **Without SMTP settings, nothing is sent.** Tests always use an in-memory fake mailer.
+- **Local development.** The local stack's Mailpit catches every e-mail (`SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`, `SMTP_SECURITY=none`); read them on `http://localhost:8025`.
+
+### Registration periods
+
+The beta opens for periods, with a cap on accounts. The setting is one value of `app_settings` (`registration`), changed with `PUT /v1/admin/settings/registration` and journaled (`registration.update`). It applies from the next first call:
+
+- **Closed** when the switch is off or the closing date (`closes_at`) is past. The site then offers the waiting list.
+- **Full** when the accounts holding a place reach `max_accounts`. Every status holds a place except `rejected`: a refusal frees it.
+- **Approval**: `manual` (default) creates `pending` accounts that an administrator approves; `auto` creates them `approved`, the e-mail being already verified. The cap applies in both modes.
+- **Closed by default.** Until an administrator opens it, no new account is created. Existing accounts are never affected.
+- **The API is the barrier.** Keycloak's own registration switch is handled by hand, alongside. Whatever Keycloak lets through, the API refuses the account at the first call while registration is closed or full. The Keycloak identity is kept: the same user gets an account at their next call after a reopening.
+- **The cap holds under concurrency.** Places are counted in the same transaction as the creation, under a lock shared by every capped creation: two users cannot both take the last place.
+- **Unreadable setting = closed.** A missing or malformed value never opens registration.
+
+### Waiting list
+
+While registration is closed or full, the site offers to leave an e-mail address (`POST /v1/public/waitlist`, with `consent: true`). No account is created.
+
+- **No enumeration.** The answer is the same `202` whether the address is new or already listed. Asking again renews the consent. Addresses are stored trimmed and in lower case.
+- **Telling the list.** Once registration is open again, an administrator calls `POST /v1/admin/waitlist/notify`. The addresses are claimed in one transaction and journaled as a count (`waitlist.notify`). The e-mails leave after the response, and each address is deleted as soon as its e-mail has left. An address whose e-mail failed stays for the next notify. Calling notify again meanwhile sends nothing twice; a claim interrupted by a crash is retried after an hour.
+- **Minimisation.** An address never notified is deleted after `WAITLIST_RETENTION_DAYS` (365 by default), checked whenever the list is read or written. An administrator can delete one address on request (`waitlist.delete`). No address appears in the logs or the journal.
+- **Abuse.** The route shares the public rate limit, and the list is capped (`WAITLIST_MAX_ENTRIES`). There is no confirmation e-mail: someone listing another person's address causes at most one e-mail, at the reopening.
+
+### Consents
+
+Agreements are dated and versioned, as proof of consent (GDPR art. 7.1). There are five documents:
+- **required**: `age_18`, `terms`, `health_data`;
+- **optional**: `contact`, `newsletter`.
+
+Rules:
+- **Append only.** Each change adds a row with `version`, `granted`, `recorded_at` (server time) and `source` (`signup`, `profile` or `reconsent`). A database trigger refuses any update. The current state of a document is its latest row; a document never answered shows `granted: null`.
+- **Version in force.** The `consent_versions` setting (table `app_settings`) gives the current version of each document, and only that version can be agreed to (`422 consent_version_mismatch` otherwise). This way, a page showing an old text cannot record an agreement to it. When a document gets a new version, earlier answers show `up_to_date: false`, and agreeing again is recorded as a `reconsent`.
+- **Withdrawal.** `contact` and `newsletter` can be withdrawn at any time. Withdrawing a required agreement answers `409 use_account_deletion`: the service cannot be used without it, so the front offers account deletion instead.
+- **No-ops.** Sending the current state again writes nothing.
+- **Restricted accounts.** Rejected and suspended accounts can read their agreements but not change them.
+
+Until a route exists to administer settings, a version is changed in SQL:
+
+```sql
+UPDATE cardioanalysis.app_settings
+SET value = jsonb_set(value, '{terms}', '"2027-03"'), updated_at = now()
+WHERE key = 'consent_versions';
+```
+
+### Beta survey
+
+At sign-up, after the e-mail is verified, the front offers a short optional survey, so the beta testers are better known (statistics, always aggregated). It has **no health question** and is stored apart from the account (GDPR art. 5, data minimisation).
+
+- **Versioned questions.** Each survey version has its own model in `app/services/beta_survey.py`; the `survey_version` setting (table `app_settings`) names the version shown to the users. Answers are only accepted for that version (`422 survey_version_mismatch` otherwise) and are checked against its questions: unknown question, unknown choice or broken rule → `422`.
+- **Every question is optional.** `{}` is valid; unanswered questions are not stored.
+- **Codes, not wording.** Answers are stable codes (`"running"`, `"under_2"`…): the front owns the wording, the statistics count the codes.
+- **One answer set per user.** `PUT` creates or replaces it (`submitted_at` is kept, `updated_at` is set); `DELETE` removes it.
+- **Who sees it.** The user, while `pending` or `approved`, and administrators in the account detail. `GET /v1/me` never returns it.
+
+Questions of version `2026-12`:
+
+| Field | Question | Codes |
+|---|---|---|
+| `source` | How did you hear of cardioanalysis? (one choice) | `linkedin`, `strava`, `club_or_coach`, `word_of_mouth`, `other_social_network`, `other` |
+| `source_other` | Free text, only with `other` | 1–50 characters |
+| `sports` | Sports practised (several choices) | `running`, `trail`, `cycling`, `swimming`, `triathlon`, `strength`, `team_sports`, `cross_country_skiing`, `other` |
+| `weekly_hours` | Training hours per week | `under_2`, `2_to_5`, `5_to_10`, `over_10` |
+| `practice` | Practice | `leisure`, `amateur_competition`, `elite` |
+| `sensors` | Sensors owned (several choices, `none` alone) | `chest_strap`, `sports_watch`, `ring_or_band`, `none` |
+| `hrv_tracking` | Do you already measure your HRV? | `never`, `sometimes`, `every_morning` |
+| `hrv_app` | Free text, only with `sometimes` or `every_morning` | 1–50 characters |
+| `goals` | What do you expect most? (two choices at most) | `recovery`, `training_load`, `progress`, `overtraining`, `body_awareness`, `curiosity` |
+
+To publish new questions: add a model for the new version, deploy, then change the setting (`UPDATE cardioanalysis.app_settings SET value = '"2027-06"', updated_at = now() WHERE key = 'survey_version';`). Earlier answers then show `up_to_date: false`.
+
+### Features
+
+Features can be switched on and off without a deployment, globally or for a single account. Each feature has a **state**:
+
+| State | Who can use it |
+|---|---|
+| `off` | nobody |
+| `admin` | administrators only, to try it on real data before release |
+| `beta` | every approved account; the front shows a beta badge |
+| `all` | every approved account |
+
+Rules:
+- **Overrides.** A per-account override takes precedence over the state. Use it to open a feature to one tester, or to close it for one account.
+- **Immediate effect.** The state is read on every request, so switching a feature off applies at once.
+- **Unknown keys** count as `off`.
+- **Locked features.** A locked feature always stays `all` and takes no override. `data.export` (personal data export, GDPR art. 20) is locked: it can never be switched off, either through the API (`409 feature_locked`) or in SQL (a database constraint blocks it).
+- **Safety.** Administration routes and the account and GDPR routes (`/v1/me`, consents, beta survey, deletion) never depend on a feature. Switching every feature off therefore cannot lock an administrator out, and a test enforces this rule.
+
+The initial list follows the site's menu (`readiness`, `training.*`, `tests.*`, `import.*`, `data.export`…). Every feature starts `off`, except `data.export`. A new feature is added by a migration, opened as `admin` first, then switched to `beta` or `all`.
+
+
+## Database and migrations
+
+| Table | Created by | Content |
+|---|---|---|
+| `accounts` | `A001` | One application account per Keycloak user: status, role, display name |
+| `audit_log` | `A002` | Administration journal (append only) |
+| `app_settings` | `A003` | Settings, with one JSON value per key (`consent_versions`…) |
+| `consents` | `A004` | History of agreements (append only) |
+| `features`, `feature_overrides` | `A005` | Feature flags and per-account overrides |
+| `beta_survey_responses` | `A006` | Beta survey answers, one row per user (+ `survey_version` setting) |
+| — | `A007` | `registration` setting (closed by default, manual approval): see [Registration periods](#registration-periods) |
+| `waitlist` | `A008` | Waiting list: address, consent date, sending in progress. See [Waiting list](#waiting-list) |
+| `api_schema_migrations` | migration runner | Applied API migrations, with their checksums |
+| `hrv_*`, `user_profiles`, `schema_migrations` | cardiolab | Health data and cardiolab's own migrations |
+
+The API's tables are versioned by the SQL files in [`app/migrations/`](app/migrations/); the rules are in that folder's README.
 
 ```bash
-uvicorn app.main:app --reload
+uv run python -m app.migrate --status      # list applied / pending migrations, changes nothing
+uv run python -m app.migrate               # apply pending migrations with the application role
+uv run python -m app.migrate --all         # also privileged ones, with a single role: disposable databases only (CI)
 ```
 
-The API will be available at `http://localhost:8000` — interactive documentation at `http://localhost:8000/docs`.
-If the local Supabase gateway already uses port 8000, add `--port 8080`.
+- Each migration runs in its own transaction. If one fails, it is rolled back and the command exits with code 1.
+- Applied migrations are recorded with a checksum, so editing an applied migration stops the next run. Write a new migration instead.
+- A migration that needs an administrator role (`*.privileged.sql`) is applied only with `--privileged`, never by the application role. There are none today.
+- With Docker: `docker run --rm --env-file .env.docker cardioanalysis-api python -m app.migrate`.
 
-To point at another backend (e.g. the NAS): `ENV_FILE=.env.nas uvicorn app.main:app --reload`.
 
-### With Docker
+## Tests
 
-The image is built, scanned and published by the GitLab CI pipeline on `V-x.y.z` tags (`registry.gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api:<version>`). To build and run it locally:
+| Kind | Files | Needs | Run by |
+|---|---|---|---|
+| **Unit** | `tests/test_*.py` | Nothing external (see below) | `uv run pytest`, CI |
+| **Integration** (marker `integration`) | `tests/test_*_integration.py` | PostgreSQL (`DB_*_TEST`) | `uv run pytest`, CI (disposable Postgres) |
+| **End-to-end** (marker `keycloak`) | `tests/test_keycloak_integration.py` | PostgreSQL and a real Keycloak | `uv run pytest -m keycloak` only |
 
 ```bash
-docker build -t cardioanalysis-api .
-# docker run --env-file does not strip quotes: use an env file without quotes around values
-docker run --rm -p 8080:8000 --env-file .env.docker cardioanalysis-api
+uv run pytest                                    # unit + integration
+uv run pytest -m "not integration"               # unit only, no database
+uv run pytest -m keycloak                        # end-to-end, with the real Keycloak
+uv run pytest --cov --cov-report=term-missing    # coverage on app/ (minimum 80 %)
 ```
 
-The image runs as a non-root user and exposes a `HEALTHCHECK` on `/health`. No `.env` file is embedded in the image (see `.dockerignore`).
+- **Unit tests need nothing external.** They use:
+  - in-memory fakes of the repositories (`tests/fakes.py`);
+  - tokens signed with a throwaway RSA key and checked against a fake JWKS (`tests/tokens.py`);
+  - a fake Keycloak admin API.
+- **Fakes apply the real rules.** Business rules are pure functions, shared by the real repositories and their fakes.
+- **Integration tests never touch real tables.** Each test builds isolated `_cardioanalysis_test_*` tables from the real migration files, then drops them.
+- **End-to-end tests** create throwaway Keycloak users (random id, `@example.com` address) and delete them afterwards. They cover real access, ID and refresh tokens, the first call, deletion and session revocation.
+- **Local stack.** `tests/conftest.py` starts the Postgres (and Keycloak, for `-m keycloak`) of the Docker Compose stack in `IDENTITY_DIR` when needed, and stops only what it started. In CI, a disposable Postgres service is used instead.
 
-
-## Project structure
-
-```
-cardioanalysis-api/
-├── app/                     # Main Python package
-│   ├── main.py              # FastAPI app, router registration
-│   ├── config.py            # Settings loaded from environment variables / .env
-│   ├── auth/                # Supabase JWT verification (get_current_user dependency)
-│   ├── routers/             # HTTP endpoints — no business logic
-│   │   ├── health.py        # GET /health
-│   │   └── auth.py          # GET /me
-│   ├── schemas/             # Pydantic models — request/response contracts
-│   └── services/            # Application logic — only layer that imports cardiolab
-│       └── db.py            # PostgreSQL access, get_repository()
-├── tests/                   # Unit tests + integration tests (marker "integration")
-├── example/auth/            # Self-hosted Supabase stack to deploy (see its README)
-├── Dockerfile               # Production image (multi-stage, non-root)
-├── .dockerignore
-├── .gitlab-ci.yml           # Centralised pipeline (component python-fastapi)
-├── CHANGELOG.md
-└── pyproject.toml           # Metadata, dependencies, ruff/pytest/coverage config
-```
-
-Planned modules are listed in the [Roadmap](#roadmap).
-
-
-## API overview
-
-| Method | Endpoint  | Auth     | Description                              |
-|--------|-----------|----------|------------------------------------------|
-| GET    | `/health` | —        | Service health check and version         |
-| GET    | `/me`     | Bearer   | Current authenticated user + HRV profile |
-
-Protected routes expect `Authorization: Bearer <access token>`, the token being issued by Supabase Auth (`/auth/v1/token`). Missing, invalid or expired token → `401`. The user is always identified by the token, never by an id in the path or query (only future `/admin/...` routes will take an account id).
-
-Planned endpoints (versioned under `/v1` from v0.3.0) are listed in the [Roadmap](#roadmap).
 
 ## Development
 
 ```bash
-# Lint
-uv run ruff check .
-uv run ruff format --check .
-
-# Tests (coverage measured on app/, minimum 80 %)
-uv run pytest --cov --cov-report=term-missing
-
-# Dependencies
-uv add <package>             # runtime dependency
-uv add --dev <package>       # dev tool
+uv run ruff check .                        # lint, including security rules
+uv run ruff format .                       # format
+uv lock --check                            # check uv.lock matches pyproject.toml (as in CI)
+uv add <package>                           # add a runtime dependency
+uv add --dev <package>                     # add a dev tool
 uv lock --upgrade-package <package> && uv sync   # upgrade one dependency
 ```
 
-The CI installs with `uv sync --frozen`: it fails if `uv.lock` is out of date with `pyproject.toml` (run `uv lock` and commit both files).
+Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`. `uv.lock` is committed and never edited by hand.
 
-Integration tests (marker `integration`) run when `DB_HOST_TEST` is set. Locally, `tests/conftest.py` starts the minimal Supabase stack (`db`, `supavisor`) if needed, from `SUPABASE_DIR` (see [`example/auth/README.md`](example/auth/README.md), section 8). In GitLab CI, a disposable `postgres` service is used instead (`PYTEST_DATABASE: "postgres"` in `.gitlab-ci.yml`).
+Conventions:
+- Code, docstrings (Google style), README and CHANGELOG are in English.
+- Business errors use `{"detail": {"code", "message"}}`.
+- Logs never contain a user id, e-mail, token or secret.
+- SQL is always parameterised.
+- The user always comes from the token.
+- New business routes depend on `require_feature`.
+
+
+## CI/CD and Docker image
+
+The GitLab pipeline uses the centralised `python-fastapi` component. On every push it runs:
+- `uv sync --frozen`;
+- Ruff (lint, format and security rules);
+- the API migrations, then pytest with coverage, on a disposable PostgreSQL;
+- a dependency audit and an SBOM;
+- Dockerfile checks.
+
+On `V-x.y.z` tags, which must match the version in `pyproject.toml`, the pipeline builds the image, scans it with Trivy and publishes it to `registry.gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api:<version>`.
+
+To build and run it locally:
+
+```bash
+docker build -t cardioanalysis-api .
+# docker run --env-file does not strip quotes: use an env file without quotes around values
+docker run --rm -p 8001:8000 --env-file .env.docker cardioanalysis-api
+```
+
+The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embeds no `.env` file (see `.dockerignore`).
 
 
 ## Roadmap
@@ -151,16 +575,17 @@ Integration tests (marker `integration`) run when `DB_HOST_TEST` is set. Locally
 | Version | Content |
 |---------|---------|
 | v0.1.0  | ✅ Project scaffold, `/health`, GitLab CI |
-| v0.2.0  | ✅ Authentication with a self-hosted Supabase (JWT verification, `/me`), Docker image, Python 3.13 and uv |
-| v0.3.0  | **Accounts and beta**: `/v1` prefix and API database migrations, accounts and statuses, administration and audit, account deletion (`DELETE /me`), consents, beta survey, registration hook and waiting list, feature flags, e-mails |
-| v0.4.0  | **Profile and import**: `PUT /me/profile`, file import in two steps (preview, then commit) using the cardiolab parsers (Polar, HRV4Training, Garmin, Apple Health) and analyses (resting, orthostatic), `/measurements`, raw file storage |
-| v0.5.0  | **Fitness**: readiness (today and history), baseline (`/me/baseline`), monitoring, CSV export |
+| v0.2.0  | ✅ Authentication (JWT verification, `/me`), Docker image, Python 3.13 and uv |
+| v0.3.0  | ✅ **Accounts and beta**: `/v1` prefix and API migrations, move to Keycloak, accounts and statuses, administration and audit, account deletion, consents, feature flags, beta survey, e-mails, registration periods, waiting list |
+| v0.4.0  | **Profile and import**: `PUT /me/profile`, two-step file import (preview, then commit) using the cardiolab parsers and analyses, `/measurements`, raw file storage |
+| v0.5.0  | **Fitness**: readiness (today and history), baseline, monitoring, CSV export |
 | v0.6.0  | **Training**: workouts, training load (ATL/CTL/TSB), calendar, sports reference |
-| v0.7.0  | **GDPR and beta**: personal data export, purge after 30 days, consent renewal, beta statistics — **beta opening** |
+| v0.7.0  | **GDPR and beta**: personal data export, purge after 30 days, versioned legal texts and consent renewal, beta statistics — **beta opening** |
 | v0.8.0  | **Tests**: summaries, history and comparison for the cardiolab protocols (coherence, HRR, drift, VO2max...) |
-| later   | Alerts, training zones, dashboard, sensors |
+| later   | Alerts, training zones, dashboard, sensors, paid plans |
 
 See [CHANGELOG.md](CHANGELOG.md) for what each release contains.
+
 
 ## License
 

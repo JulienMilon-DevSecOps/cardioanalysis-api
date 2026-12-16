@@ -6,6 +6,7 @@ call this factory and handle the connection lifecycle (``with``) and any
 object, it never touches FastAPI's request/response cycle.
 """
 
+import psycopg2
 from cardiolab.database.repository import HRVRepository
 
 from app.config import DB_HOST, DB_NAME, DB_PASSWORD, DB_PORT, DB_USER
@@ -19,4 +20,28 @@ def get_repository() -> HRVRepository:
         user=DB_USER,
         password=DB_PASSWORD,
         port=DB_PORT,
+    )
+
+
+def erase_health_data(user_id: str) -> dict[str, int]:
+    """Delete every cardiolab row of ``user_id``, in one transaction.
+
+    Returns the number of deleted rows per table (all 0 when nothing is left).
+    """
+    with get_repository() as repo:
+        return repo.delete_user_data(user_id)
+
+
+def get_connection():
+    """Open a plain ``psycopg2`` connection from the app settings.
+
+    For the API's own SQL (migrations, API tables); the caller closes it.
+    """
+    return psycopg2.connect(
+        host=DB_HOST,
+        dbname=DB_NAME,
+        user=DB_USER,
+        password=DB_PASSWORD,
+        port=DB_PORT,
+        connect_timeout=10,
     )

@@ -10,7 +10,19 @@ import time
 from fastapi import FastAPI, Request
 
 from app.config import APP_VERSION
-from app.routers import auth_router, health_router
+from app.routers import (
+    admin_features_router,
+    admin_registration_router,
+    admin_router,
+    admin_waitlist_router,
+    auth_router,
+    beta_survey_router,
+    consents_router,
+    features_router,
+    health_router,
+    public_registration_router,
+    public_waitlist_router,
+)
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 # from app.routers import parse_router, analyze_router, sessions_router, analytics_router
@@ -60,8 +72,21 @@ app = FastAPI(
     },
 )
 
+# /health stays at the root (Docker healthcheck, monitoring); business routes are
+# versioned under /v1 so that a future /v2 can coexist with them.
+API_V1_PREFIX = "/v1"
+
 app.include_router(health_router)
-app.include_router(auth_router)
+app.include_router(auth_router, prefix=API_V1_PREFIX)
+app.include_router(consents_router, prefix=API_V1_PREFIX)
+app.include_router(beta_survey_router, prefix=API_V1_PREFIX)
+app.include_router(features_router, prefix=API_V1_PREFIX)
+app.include_router(admin_router, prefix=API_V1_PREFIX)
+app.include_router(admin_features_router, prefix=API_V1_PREFIX)
+app.include_router(admin_registration_router, prefix=API_V1_PREFIX)
+app.include_router(public_registration_router, prefix=API_V1_PREFIX)
+app.include_router(admin_waitlist_router, prefix=API_V1_PREFIX)
+app.include_router(public_waitlist_router, prefix=API_V1_PREFIX)
 
 
 @app.middleware("http")

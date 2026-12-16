@@ -1,6 +1,27 @@
 """HTTP routers for the cardioanalysis API."""
 
+from app.routers.admin import router as admin_router
 from app.routers.auth import router as auth_router
+from app.routers.beta_survey import router as beta_survey_router
+from app.routers.consents import router as consents_router
+from app.routers.features import admin_router as admin_features_router
+from app.routers.features import router as features_router
 from app.routers.health import router as health_router
+from app.routers.registration import admin_router as admin_registration_router
+from app.routers.registration import public_router as public_registration_router
+from app.routers.waitlist import admin_router as admin_waitlist_router
+from app.routers.waitlist import public_router as public_waitlist_router
 
-__all__ = ["auth_router", "health_router"]
+__all__ = [
+    "admin_features_router",
+    "admin_registration_router",
+    "admin_router",
+    "admin_waitlist_router",
+    "auth_router",
+    "beta_survey_router",
+    "consents_router",
+    "features_router",
+    "health_router",
+    "public_registration_router",
+    "public_waitlist_router",
+]

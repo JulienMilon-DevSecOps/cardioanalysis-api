@@ -3,86 +3,164 @@
 import os
 import subprocess
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import psycopg2
 import pytest
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from fastapi.testclient import TestClient
 
+from app.auth import dependency as auth_dependency
+from app.dependencies import get_auth_admin, get_mailer, get_registration
 from app.main import app
+from app.routers.registration import public_limiter
+from app.services.registration import RegistrationSettings
+from tests import tokens
+from tests.fakes import FakeAuthAdmin, FakeMailer, FakeRegistrationRepository
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Explicit load (not relying on app.config's own load_dotenv running as an
 # import side effect) so DB_*_TEST is available even to test modules that
 # never import anything under app.* (e.g. a repository-only integration test).
-load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
+load_dotenv(_PROJECT_ROOT / ".env", override=False)
 
 
 @pytest.fixture
-def client() -> TestClient:
+def client() -> Iterator[TestClient]:
     """Return a TestClient bound to the FastAPI app."""
     with TestClient(app) as c:
         yield c
 
 
-# ── Auto start/stop the local Supabase stack for integration tests ─────────────
-# Only touches Docker when at least one collected test needs it, and only
-# stops it again if this very session is the one that started it — keeps the
-# stack off (no CPU/RAM usage) the rest of the time. Uses `stop`/`start`
-# (not `down`/`up`) so restarts are fast, no re-init of Postgres.
-#
-# Only "db" and "supavisor" (the pooler) are started — that's all these
-# integration tests actually touch (direct SQL via psycopg2/HRVRepository).
-# Deliberately NOT the full stack: "studio" (Next.js) is memory-heavy and was
-# seen crashing under load on this machine, and nothing here needs the HTTP
-# gateway/auth API. Neither "db" nor "supavisor" depends on "studio", so this
-# also sidesteps the api-gw → studio dependency chain entirely.
+@pytest.fixture(autouse=True)
+def _test_signing_keys(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify tokens against the test key pair, independent of any real .env.
 
-# Stack location. Default: the sibling private repository
-# cardioanalysis-supabase-local-nas (same defaults as cardiolab's conftest).
-# Overridable in .env for a stack deployed elsewhere (e.g. example/auth copied
-# into local/auth): SUPABASE_DIR is relative to the project root (or absolute),
-# SUPABASE_ENV_FILE relative to SUPABASE_DIR.
-_SUPABASE_DIR = (
-    Path(__file__).resolve().parent.parent
+    Tests marked ``keycloak`` keep the real settings: they use real tokens.
+    """
+    if request.node.get_closest_marker("keycloak"):
+        return
+    monkeypatch.setattr(auth_dependency, "KEYCLOAK_ISSUER", tokens.ISSUER)
+    monkeypatch.setattr(auth_dependency, "KEYCLOAK_AUDIENCE", tokens.AUDIENCE)
+    monkeypatch.setattr(auth_dependency, "_jwks_client", tokens.FakeJWKSClient())
+
+
+@pytest.fixture(autouse=True)
+def identity_admin(request: pytest.FixtureRequest) -> Iterator[FakeAuthAdmin | None]:
+    """Replace Keycloak's admin API by an empty in-memory fake, for every test.
+
+    No unit test ever calls the real Keycloak. A test adds the users it needs
+    (``identity_admin.add(user_id)``) or installs its own fake. Tests marked
+    ``keycloak`` keep the real client.
+    """
+    if request.node.get_closest_marker("keycloak"):
+        yield None
+        return
+    fake = FakeAuthAdmin()
+    app.dependency_overrides[get_auth_admin] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_auth_admin, None)
+
+
+@pytest.fixture(autouse=True)
+def mailer() -> Iterator[FakeMailer]:
+    """Replace the SMTP mailer by an in-memory fake, for every test.
+
+    No test ever sends a real e-mail, whatever the SMTP settings of the local
+    .env (tests marked ``keycloak`` included). Sent e-mails are in
+    ``mailer.sent``.
+    """
+    fake = FakeMailer()
+    app.dependency_overrides[get_mailer] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_mailer, None)
+
+
+@pytest.fixture(autouse=True)
+def registration() -> Iterator[FakeRegistrationRepository]:
+    """Open registration (no date, no cap, manual approval), for every test.
+
+    The real setting is closed by default (migration A007); here first calls
+    create accounts unless a test changes ``registration.settings``. Places
+    are counted in ``registration.accounts``: a test that checks the cap
+    shares its account store with it. The rate limit of the public routes
+    starts afresh.
+    """
+    fake = FakeRegistrationRepository(RegistrationSettings(open=True))
+    app.dependency_overrides[get_registration] = lambda: fake
+    public_limiter.reset()
+    yield fake
+    app.dependency_overrides.pop(get_registration, None)
+
+
+# ── Local stack identity/ (Postgres + Keycloak), started on demand ─────────────
+# Docker is only touched when a collected test needs it, and a service is only
+# stopped again if this very session started it: the stack stays off (no
+# CPU/RAM usage) the rest of the time. `stop`/`start`, never `down`: restarts
+# are fast and the data is kept.
+#
+#   tests marked "integration" → Postgres only
+#   tests marked "keycloak"    → Postgres + Keycloak (only with `pytest -m keycloak`,
+#                                 deselected by default in pyproject.toml)
+#
+# Stack location: the private sibling repository cardioanalysis-supabase-local-nas
+# by default. IDENTITY_DIR is relative to the project root (or absolute),
+# IDENTITY_ENV_FILE relative to IDENTITY_DIR.
+IDENTITY_DIR = (
+    _PROJECT_ROOT
     / Path(
-        os.getenv("SUPABASE_DIR", "../cardioanalysis-supabase-local-nas")
+        os.getenv("IDENTITY_DIR", "../cardioanalysis-supabase-local-nas/identity")
     ).expanduser()
 ).resolve()
+_IDENTITY_ENV_FILE = os.getenv("IDENTITY_ENV_FILE", ".env")
 _COMPOSE_CMD = [
     "docker",
     "compose",
+    "-f",
+    "docker-compose.yml",
     "--env-file",
-    os.getenv("SUPABASE_ENV_FILE", "local/.env"),
+    _IDENTITY_ENV_FILE,
 ]
-_MINIMAL_SERVICES = ["db", "supavisor"]
-_we_started_supabase = False
+_CONTAINERS = {"postgres": "identity-postgres-1", "keycloak": "identity-keycloak-1"}
+# Services that this session started (and stops again at the end): a service
+# already running before pytest (e.g. started by hand) is left as it was.
+_services_we_started: list[str] = []
 
 
-def _supabase_is_running() -> bool:
-    """Check whether the local Supabase stack's db container is up."""
-    try:
-        result = subprocess.run(
-            ["docker", "inspect", "-f", "{{.State.Running}}", "supabase-db"],  # noqa: S603, S607
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except FileNotFoundError:
-        return False
-    return result.returncode == 0 and result.stdout.strip() == "true"
+@pytest.fixture(scope="session")
+def identity_env() -> dict[str, str | None]:
+    """Variables of the identity/ stack's .env (empty if absent), for keycloak tests."""
+    return dotenv_values(IDENTITY_DIR / _IDENTITY_ENV_FILE)
+
+
+def _running_services(services: list[str]) -> set[str]:
+    """Return those of ``services`` whose container is currently running."""
+    running: set[str] = set()
+    for service in services:
+        try:
+            result = subprocess.run(  # noqa: S603 — fixed container names
+                ["docker", "inspect", "-f", "{{.State.Running}}", _CONTAINERS[service]],  # noqa: S607
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except FileNotFoundError:
+            return set()
+        if result.returncode == 0 and result.stdout.strip() == "true":
+            running.add(service)
+    return running
 
 
 def _wait_until_postgres_accepts_connections(timeout: float = 30.0) -> None:
-    """Retry a real connection — Docker's healthcheck can pass before Supavisor is.
+    """Retry a real connection until Postgres answers, or give up silently.
 
-    Seen in practice: `docker compose up --wait` reports healthy while
-    Supavisor is still finishing its own internal migrations/reconnection,
-    so the very next real query can fail with "server closed the connection
-    unexpectedly". A few short retries absorb that window.
+    Not fatal: the tests themselves surface the real error (or skip).
     """
     deadline = time.monotonic() + timeout
-    last_error: Exception | None = None
     while time.monotonic() < deadline:
         try:
             conn = psycopg2.connect(
@@ -93,51 +171,47 @@ def _wait_until_postgres_accepts_connections(timeout: float = 30.0) -> None:
                 port=int(os.environ.get("DB_PORT_TEST", "5432")),
                 connect_timeout=3,
             )
-        except (psycopg2.OperationalError, KeyError) as exc:
-            last_error = exc
+        except (psycopg2.OperationalError, KeyError):
             time.sleep(1)
             continue
         conn.close()
         return
-    if last_error is not None:
-        # Not fatal here — let the actual test surface the real error/skip.
-        pass
 
 
 def pytest_collection_finish(session: pytest.Session) -> None:
-    """Start the local Supabase stack if integration tests will actually run."""
-    global _we_started_supabase  # noqa: PLW0603
+    """Start the services of identity/ that the collected tests need."""
     # En CI, la base est fournie par le service postgres de la pipeline
     if os.getenv("CI"):
         return
-    has_integration_tests = any(
+    needed: list[str] = []
+    has_integration = any(
         item.get_closest_marker("integration") for item in session.items
     )
-    if not has_integration_tests or _supabase_is_running():
+    if has_integration:
+        needed = ["postgres"]
+    if any(item.get_closest_marker("keycloak") for item in session.items):
+        needed = ["postgres", "keycloak"]
+    missing = [s for s in needed if s not in _running_services(needed)]
+    if not missing:
         return
     try:
         subprocess.run(  # noqa: S603
-            [
-                *_COMPOSE_CMD,
-                "up",
-                "-d",
-                "--wait",
-                "--wait-timeout",
-                "120",
-                *_MINIMAL_SERVICES,
-            ],
-            cwd=_SUPABASE_DIR,
+            [*_COMPOSE_CMD, "up", "-d", "--wait", "--wait-timeout", "300", *missing],
+            cwd=IDENTITY_DIR,
             check=False,
         )
     except FileNotFoundError:
         return  # Docker not available — the tests' own skipif/connection error will explain why.
-    _we_started_supabase = True
-    _wait_until_postgres_accepts_connections()
+    _services_we_started.extend(missing)
+    if has_integration and "postgres" in missing:
+        _wait_until_postgres_accepts_connections()
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:  # noqa: ARG001
-    """Stop the local Supabase stack if this session is the one that started it."""
-    if _we_started_supabase:
+    """Stop the services of identity/ that this session started."""
+    if _services_we_started:
         subprocess.run(  # noqa: S603
-            [*_COMPOSE_CMD, "stop", *_MINIMAL_SERVICES], cwd=_SUPABASE_DIR, check=False
+            [*_COMPOSE_CMD, "stop", *_services_we_started],
+            cwd=IDENTITY_DIR,
+            check=False,
         )
