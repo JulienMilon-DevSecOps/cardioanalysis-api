@@ -27,6 +27,7 @@ that the front can branch on ``detail.code``.
 import logging
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import Annotated
 
 import psycopg2
@@ -60,6 +61,7 @@ from app.services.keycloak_admin import (
 from app.services.mailer import Mailer, shared_mailer
 from app.services.registration import RegistrationRepository
 from app.services.settings import SettingsRepository
+from app.services.waitlist import WaitlistRepository
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +138,28 @@ def get_registration(
 ) -> RegistrationRepository:
     """Provide a ``RegistrationRepository`` on the request's connection."""
     return RegistrationRepository(conn)
+
+
+def get_waitlist(conn: Annotated[object, Depends(get_db)]) -> WaitlistRepository:
+    """Provide a ``WaitlistRepository`` on the request's connection."""
+    return WaitlistRepository(conn)
+
+
+@contextmanager
+def _open_waitlist() -> Iterator[WaitlistRepository]:
+    conn = get_connection()
+    try:
+        yield WaitlistRepository(conn)
+    finally:
+        conn.close()
+
+
+def get_waitlist_opener() -> Callable[[], AbstractContextManager[WaitlistRepository]]:
+    """Provide a way to open the list on a new connection, after the response.
+
+    The request's connection is closed before background tasks run.
+    """
+    return _open_waitlist
 
 
 def get_auth_admin() -> AuthAdmin:

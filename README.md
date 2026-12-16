@@ -99,6 +99,7 @@ cardioanalysis-api/
 │   │   ├── beta_survey.py    #   /v1/me/beta-survey
 │   │   ├── features.py       #   /v1/me/features, /v1/admin/features
 │   │   ├── registration.py   #   /v1/public/registration, /v1/admin/settings/registration
+│   │   ├── waitlist.py       #   /v1/public/waitlist, /v1/admin/waitlist
 │   │   ├── admin.py          #   /v1/admin (accounts, status changes, deletion, journal)
 │   │   └── erasure.py        #   Account deletion shared by /me and /admin
 │   ├── schemas/              # Pydantic models: request/response contracts
@@ -116,6 +117,9 @@ cardioanalysis-api/
 │   │   ├── settings.py       #   app_settings table
 │   │   ├── beta_survey.py    #   Beta survey: versioned questions, answers
 │   │   ├── features.py       #   Feature access rule, states and overrides
+│   │   ├── registration.py   #   Registration periods: open, closing date, cap
+│   │   ├── rate_limit.py     #   Per-address limit of the public routes
+│   │   ├── waitlist.py       #   Waiting list: retention, claims, sending
 │   │   └── migrations.py     #   Migration discovery and runner
 │   ├── migrations/           # SQL migrations of the API's tables (A<nnn>__*.sql)
 │   ├── migrate.py            # Command line: python -m app.migrate
@@ -237,6 +241,8 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `MAIL_ADMIN_TO` | Recipient of the « new request » notification; empty → none | `admin@example.com` |
 | `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
 | `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, run uvicorn with `--proxy-headers` | `30` |
+| `WAITLIST_RETENTION_DAYS` | Days after which a waiting-list address never notified is deleted | `365` |
+| `WAITLIST_MAX_ENTRIES` | Maximum size of the waiting list; past it, new addresses are not added (same answer) | `10000` |
 | `ENV_FILE` | Env file to load instead of `.env` | `.env` |
 | `IDENTITY_DIR`, `IDENTITY_ENV_FILE` | Local Docker Compose stack (Postgres + Keycloak) that the tests start. The folder is relative to the project root; the env file is relative to that folder | `../cardioanalysis-supabase-local-nas/identity`, `.env` |
 
@@ -280,7 +286,10 @@ These routes are reserved to **approved** accounts whose `accounts.role` is `adm
 | DELETE | `/v1/admin/features/{key}/overrides/{user_id}` | Remove the override → `204`. Safe to repeat |
 | GET    | `/v1/admin/settings/registration` | Registration setting, places taken (`occupied`: every status but `rejected`) and the effective state, as the site shows it |
 | PUT    | `/v1/admin/settings/registration` | Replace the whole setting: `{"open": true, "closes_at": "2026-12-31T23:00:00Z" \| null, "max_accounts": 100 \| null, "approval_mode": "manual" \| "auto"}`. Every field is required; `closes_at` needs a time zone |
-| GET    | `/v1/admin/audit?action=&limit=&offset=` | The journal, newest first (`account.*`, `feature.*`, `registration.update`) |
+| GET    | `/v1/admin/waitlist` | Waiting list: `count`, `retention_days` and the addresses (`email`, `consent_at`, `notified_at`), oldest first |
+| DELETE | `/v1/admin/waitlist/{email}` | Delete one address (e.g. asked by e-mail) → `204`; `404 not_found` if it is not listed |
+| POST   | `/v1/admin/waitlist/notify` | Only while registration is open: e-mail every address, then delete it → `202 {"queued": n}`. Closed or full → `409 registration_closed` / `registration_full`; no SMTP → `503 mailer_unavailable` |
+| GET    | `/v1/admin/audit?action=&limit=&offset=` | The journal, newest first (`account.*`, `feature.*`, `registration.update`, `waitlist.*`) |
 
 Allowed status transitions are below. Anything else answers `409 invalid_transition`. An administrator cannot change their own status (`409 own_account`).
 
@@ -299,6 +308,7 @@ No token. Rate limited per client address (`PUBLIC_RATE_LIMIT_PER_MINUTE`, `429 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET    | `/v1/public/registration` | `{"open": true, "reason": null, "closes_at": "…" \| null}`, or `{"open": false, "reason": "closed" \| "full", "closes_at": null}`. The number of places is never given |
+| POST   | `/v1/public/waitlist` | `{"email": "…", "consent": true}` while registration is closed or full → `202 {"status": "accepted"}`, the same for a new or a known address. Open → `409 registration_open` |
 
 ### Errors
 
@@ -313,11 +323,13 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Account status not allowed on this route | 403 | `account_pending`, `account_rejected`, `account_suspended` |
 | Not an administrator | 403 | `admin_only` |
 | Feature switched off for this account | 403 | `feature_disabled` |
-| Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found` |
+| Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found`, `not_found` (waiting list) |
 | Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |
+| Joining the waiting list while registration is open | 409 | `registration_open` |
+| Notifying the waiting list while registration is closed or full | 409 | `registration_closed`, `registration_full` |
 | Invalid body or parameter | 422 | — |
 | Too many calls to a public route | 429 | `rate_limited` |
 | Consent for a document version that is not in force | 422 | `consent_version_mismatch` |
@@ -328,6 +340,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Keycloak's admin API unreachable or not configured | 503 | `auth_admin_unavailable` |
 | Consent document versions not configured | 503 | `consent_versions_unavailable` |
 | Survey version not configured, or unknown to the API | 503 | `survey_unavailable` |
+| No SMTP settings when notifying the waiting list | 503 | `mailer_unavailable` |
 | Database unreachable | 503 | — |
 
 ### Account deletion
@@ -360,8 +373,9 @@ Keycloak sends the identity e-mails (address verification, forgotten password). 
 | A new `pending` account is created at its first call (manual approval) | « Nouvelle demande d'accès à la bêta : <name> » | `MAIL_ADMIN_TO` |
 | A new account is created `approved` at its first call (automatic approval) | « Votre compte cardioanalysis est ouvert » | the user |
 | | « Nouveau compte bêta ouvert : <name> » | `MAIL_ADMIN_TO` |
+| An administrator notifies the waiting list | « Les inscriptions à la bêta cardioanalysis sont ouvertes » | each address of the list |
 
-- **The address is never stored.** The user's address is read from Keycloak at the moment of sending.
+- **The user's address is never stored.** It is read from Keycloak at the moment of sending. The only stored addresses are those of the [waiting list](#waiting-list), deleted once told.
 - **One e-mail per recipient.** Each one has a text part and an HTML part, a `Reply-To` (`MAIL_REPLY_TO`) and `Auto-Submitted: auto-generated`.
 - **A failed e-mail never cancels the action.** It is logged with its kind and error type only: no address, no user id.
 - **Without SMTP settings, nothing is sent.** Tests always use an in-memory fake mailer.
@@ -378,6 +392,15 @@ The beta opens for periods, with a cap on accounts. The setting is one value of 
 - **The API is the barrier.** Keycloak's own registration switch is handled by hand, alongside. Whatever Keycloak lets through, the API refuses the account at the first call while registration is closed or full. The Keycloak identity is kept: the same user gets an account at their next call after a reopening.
 - **The cap holds under concurrency.** Places are counted in the same transaction as the creation, under a lock shared by every capped creation: two users cannot both take the last place.
 - **Unreadable setting = closed.** A missing or malformed value never opens registration.
+
+### Waiting list
+
+While registration is closed or full, the site offers to leave an e-mail address (`POST /v1/public/waitlist`, with `consent: true`). No account is created.
+
+- **No enumeration.** The answer is the same `202` whether the address is new or already listed. Asking again renews the consent. Addresses are stored trimmed and in lower case.
+- **Telling the list.** Once registration is open again, an administrator calls `POST /v1/admin/waitlist/notify`. The addresses are claimed in one transaction and journaled as a count (`waitlist.notify`). The e-mails leave after the response, and each address is deleted as soon as its e-mail has left. An address whose e-mail failed stays for the next notify. Calling notify again meanwhile sends nothing twice; a claim interrupted by a crash is retried after an hour.
+- **Minimisation.** An address never notified is deleted after `WAITLIST_RETENTION_DAYS` (365 by default), checked whenever the list is read or written. An administrator can delete one address on request (`waitlist.delete`). No address appears in the logs or the journal.
+- **Abuse.** The route shares the public rate limit, and the list is capped (`WAITLIST_MAX_ENTRIES`). There is no confirmation e-mail: someone listing another person's address causes at most one e-mail, at the reopening.
 
 ### Consents
 
@@ -458,6 +481,7 @@ The initial list follows the site's menu (`readiness`, `training.*`, `tests.*`, 
 | `features`, `feature_overrides` | `A005` | Feature flags and per-account overrides |
 | `beta_survey_responses` | `A006` | Beta survey answers, one row per user (+ `survey_version` setting) |
 | — | `A007` | `registration` setting (closed by default, manual approval): see [Registration periods](#registration-periods) |
+| `waitlist` | `A008` | Waiting list: address, consent date, sending in progress. See [Waiting list](#waiting-list) |
 | `api_schema_migrations` | migration runner | Applied API migrations, with their checksums |
 | `hrv_*`, `user_profiles`, `schema_migrations` | cardiolab | Health data and cardiolab's own migrations |
 
@@ -550,7 +574,7 @@ The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embe
 |---------|---------|
 | v0.1.0  | ✅ Project scaffold, `/health`, GitLab CI |
 | v0.2.0  | ✅ Authentication (JWT verification, `/me`), Docker image, Python 3.13 and uv |
-| v0.3.0  | **Accounts and beta** (in progress). Done: `/v1` prefix and API migrations, accounts and statuses, administration and audit, account deletion, move to Keycloak, consents, feature flags, beta survey, e-mails. To do: registration periods and waiting list |
+| v0.3.0  | **Accounts and beta** (in progress). Done: `/v1` prefix and API migrations, accounts and statuses, administration and audit, account deletion, move to Keycloak, consents, feature flags, beta survey, e-mails, registration periods, waiting list. To do: documentation |
 | v0.4.0  | **Profile and import**: `PUT /me/profile`, two-step file import (preview, then commit) using the cardiolab parsers and analyses, `/measurements`, raw file storage |
 | v0.5.0  | **Fitness**: readiness (today and history), baseline, monitoring, CSV export |
 | v0.6.0  | **Training**: workouts, training load (ATL/CTL/TSB), calendar, sports reference |

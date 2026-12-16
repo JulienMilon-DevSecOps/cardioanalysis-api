@@ -62,6 +62,11 @@ APP_URL: str = os.getenv("APP_URL", "").rstrip("/")
 # Routes publiques (/v1/public/*) : appels par minute et par adresse
 PUBLIC_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("PUBLIC_RATE_LIMIT_PER_MINUTE", "30"))
 
+# Liste d'attente (app/services/waitlist.py) : durée de conservation d'une
+# adresse jamais prévenue (minimisation RGPD), et taille maximale de la liste
+WAITLIST_RETENTION_DAYS: int = int(os.getenv("WAITLIST_RETENTION_DAYS", "365"))
+WAITLIST_MAX_ENTRIES: int = int(os.getenv("WAITLIST_MAX_ENTRIES", "10000"))
+
 # PostgreSQL — connexion applicative (voir app/services/db.py).
 DB_HOST: str = os.getenv("DB_HOST", "")
 DB_PORT: int = int(os.getenv("DB_PORT", "5432"))
