@@ -7,7 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Content of milestone **V-0.3.0** (in progress).
+## [0.3.0] - 2026-12-16
+
+Content of milestone **V-0.3.0**: accounts and beta. Authentication moves from Supabase to
+Keycloak.
+
+**Upgrading from 0.2.0**: `/me` becomes `/v1/me`; the `SUPABASE_*` variables are replaced by
+`KEYCLOAK_*`; the database needs `python -m app.migrate` (`A001` to `A008`), then a first
+administrator (`python -m app.accounts create`). Registration is closed until an
+administrator opens it.
+
+### Changed — `/v1` prefix
+
+* Business routes move under **`/v1`** (`GET /me` → `GET /v1/me`). `/health` stays at the root.
+
+### Added — Database migrations of the API
+
+* **`python -m app.migrate`** (`app/services/migrations.py`): applies the SQL files of
+  `app/migrations/` (`A<nnn>__<description>.sql`) in order, one transaction each, recorded with
+  a checksum in `api_schema_migrations`. An applied migration that was edited stops the run.
+  `--status` changes nothing; `*.privileged.sql` files are only applied with `--privileged`.
+* **`DB_SCHEMA`** (default `cardioanalysis`): application schema. The CI applies the
+  migrations to its disposable PostgreSQL before the tests.
+
+### Added — Accounts and access control
+
+* **Migration `A001`**: `accounts` table, one row per user (status `pending` / `approved` /
+  `rejected` / `suspended`, role `user` / `admin`, display name). Status and role are read on
+  every request, never from the token: a change applies at once.
+* **Dependencies** `get_account`, `require_status`, `require_admin`: `403 account_<status>`,
+  `403 admin_only`. Errors have the shape `{"detail": {"code", "message"}}`.
+* **`GET /v1/me`** returns the account; **`PATCH /v1/me`** changes the display name;
+  **`POST /v1/me/onboarding/complete`** records the end of the welcome screens.
+* **`python -m app.accounts`** (`create`, `set-role`, `list`): first administrator of an
+  environment. No API route grants the admin role.
+
+### Added — Administration and journal
+
+* **Migration `A002`**: `audit_log` table, append only. Each change is journaled in its own
+  transaction.
+* **`/v1/admin/accounts`**: list (filter, search, pages), detail, `approve` / `reject` /
+  `suspend` / `reactivate`, and `bulk` (1 to 100 accounts). Transition not allowed →
+  `409 invalid_transition`; one's own account → `409 own_account`. No health data returned.
+* **`GET /v1/admin/audit`**: the journal, newest first.
+
+### Added — Account deletion (GDPR art. 17)
+
+* **`DELETE /v1/me`** and **`DELETE /v1/admin/accounts/{user_id}`**: delete the cardiolab data,
+  the account, then the login. Safe to repeat; a failure on the login → `502
+  auth_deletion_failed` (call again). The only approved administrator cannot be deleted
+  (`409 last_admin`).
 
 ### Changed — Authentication moves from Supabase Auth to Keycloak (K2)
 
@@ -17,7 +66,8 @@ Content of milestone **V-0.3.0** (in progress).
   Checked on every request: algorithm (RS256 only, which rules out HS256/`none` algorithm
   confusion), signature, `iss` (the realm), `aud` (`cardioanalysis-api`), `typ` = `Bearer`
   (ID and refresh tokens are refused), and the presence of `exp`, `iat`, `sub`.
-  Keycloak unreachable or not configured → **503 `auth_unavailable`** (instead of 401).
+  Keycloak unreachable or not configured → **503**, `detail.code` = `auth_unavailable`
+  (instead of 401).
 * **Configuration**: `KEYCLOAK_ISSUER` and `KEYCLOAK_AUDIENCE` replace `SUPABASE_JWT_SECRET`
   (removed).
 * **`GET /v1/me`**: the top-level `role` field (always `authenticated`, copied from the
@@ -186,6 +236,11 @@ Content of milestone **V-0.3.0** (in progress).
   administration, notify and failures, logs without addresses),
   `tests/test_waitlist_integration.py` (renewal, CHECK, cap, retention, claims, deletion
   after sending with the mailer mocked).
+
+### Changed — Dependencies
+
+* **cardiolab ≥ 0.6.0** (was 0.3.0): erasure of a user's data, used by the account deletion.
+* `filelock` 4.3.3 (development, through `pre-commit`): fixes known vulnerabilities.
 
 ### Changed — Documentation
 

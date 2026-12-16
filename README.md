@@ -43,13 +43,15 @@ It is built with **FastAPI** and **Python 3.13**, on **PostgreSQL** and **Keyclo
 | **PostgreSQL** | A single database with a `cardioanalysis` schema. It holds both the API's tables and cardiolab's tables, linked by the Keycloak user id |
 | Web front (planned) | Logs in through Keycloak and calls this API |
 
-Available today (v0.3.0, in progress):
+Available today (v0.3.0):
 - **Accounts**: an account is created at the user's first call, then an administrator approves it (beta).
 - **Administration**, with an audit journal.
 - **Account deletion** (right to erasure).
 - **Consents**, dated and versioned.
 - **Beta survey**: optional and kept apart from the account.
-- **E-mails**: account opened, request not accepted, new request for the administrator.
+- **Registration periods**: closing date, cap on accounts, manual or automatic approval.
+- **Waiting list** while registration is closed or full.
+- **E-mails**: account opened, request not accepted, registration open again; new request for the administrator.
 - **Feature flags**.
 
 The HRV endpoints (import, measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
@@ -574,7 +576,7 @@ The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embe
 |---------|---------|
 | v0.1.0  | ✅ Project scaffold, `/health`, GitLab CI |
 | v0.2.0  | ✅ Authentication (JWT verification, `/me`), Docker image, Python 3.13 and uv |
-| v0.3.0  | **Accounts and beta** (in progress). Done: `/v1` prefix and API migrations, accounts and statuses, administration and audit, account deletion, move to Keycloak, consents, feature flags, beta survey, e-mails, registration periods, waiting list. To do: documentation |
+| v0.3.0  | ✅ **Accounts and beta**: `/v1` prefix and API migrations, move to Keycloak, accounts and statuses, administration and audit, account deletion, consents, feature flags, beta survey, e-mails, registration periods, waiting list |
 | v0.4.0  | **Profile and import**: `PUT /me/profile`, two-step file import (preview, then commit) using the cardiolab parsers and analyses, `/measurements`, raw file storage |
 | v0.5.0  | **Fitness**: readiness (today and history), baseline, monitoring, CSV export |
 | v0.6.0  | **Training**: workouts, training load (ATL/CTL/TSB), calendar, sports reference |
