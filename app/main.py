@@ -51,7 +51,7 @@ to advanced physiological protocols and training load management.
 Polar (.txt/.csv/.rr), HRV4Training (.csv), Apple Health (.xml), Garmin (.fit/.csv)
 
 ## Scientific foundation
-All computations are performed by [cardiolab](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardiolab),
+All computations are performed by [cardiolab](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/core/cardiolab),
 the scientific core of the cardioanalysis platform.
 References: Task Force 1996, Shaffer & Ginsberg 2017.
 """
