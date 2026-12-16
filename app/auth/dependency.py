@@ -36,7 +36,10 @@ def _unauthorized() -> HTTPException:
 def _auth_unavailable() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="auth_unavailable",
+        detail={
+            "code": "auth_unavailable",
+            "message": "Tokens cannot be verified right now",
+        },
     )
 
 

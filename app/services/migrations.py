@@ -7,8 +7,8 @@ table). This module discovers those files and applies the pending ones, in
 order, recording each one in a tracking table of the application schema.
 
 File names: ``A<nnn>__<description>.sql`` (e.g. ``A001__accounts.sql``).
-A migration that needs an administrator role (objects in the ``auth`` schema,
-such as a trigger on ``auth.users``) is named
+A migration that needs an administrator role (an extension, or an object in
+another schema) is named
 ``A<nnn>__<description>.privileged.sql``: it is never applied by the
 application role. Both kinds share one numbering, so the order is kept: a run
 stops at the first pending migration of the other kind.

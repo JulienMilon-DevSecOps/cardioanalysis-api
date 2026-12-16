@@ -206,7 +206,7 @@ class TestGetCurrentUser:
         )
         response = client.get("/v1/me", headers=_bearer(_make_token()))
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        assert response.json()["detail"] == "auth_unavailable"
+        assert response.json()["detail"]["code"] == "auth_unavailable"
 
     def test_keycloak_not_configured_returns_503(
         self, client: TestClient, no_profile: None, monkeypatch: pytest.MonkeyPatch
