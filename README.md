@@ -1,18 +1,18 @@
 # cardioanalysis-api
 
-[![Pipeline](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api/badges/main/pipeline.svg)](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api/-/pipelines?ref=main)
-[![Coverage](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api/badges/main/coverage.svg)](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api/-/pipelines?ref=main)
-[![Latest release](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api/-/badges/release.svg)](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api/-/releases)
+[![Pipeline](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/backend/cardioanalysis-api/badges/main/pipeline.svg)](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/backend/cardioanalysis-api/-/pipelines?ref=main)
+[![Coverage](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/backend/cardioanalysis-api/badges/main/coverage.svg)](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/backend/cardioanalysis-api/-/pipelines?ref=main)
+[![Latest release](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/backend/cardioanalysis-api/-/badges/release.svg)](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/backend/cardioanalysis-api/-/releases)
 [![Python 3.13](https://img.shields.io/badge/python-3.13-blue)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api/-/blob/main/LICENCE)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/backend/cardioanalysis-api/-/blob/main/LICENCE)
 
 REST API of the **cardioanalysis** platform, which tracks heart rate variability (HRV) for fitness and training.
 
 The API does two jobs:
-- it exposes the [cardiolab](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardiolab) analysis library over HTTP;
+- it exposes the [cardiolab](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/core/cardiolab) analysis library over HTTP;
 - it handles what a multi-user service needs around that library: accounts and beta access, administration, GDPR consents and rights, and features that can be switched on and off without a deployment.
 
 It is built with **FastAPI** and **Python 3.13**, on **PostgreSQL** and **Keycloak**. The API is a thin layer that validates and routes requests; all scientific computation stays in cardiolab.
@@ -38,7 +38,7 @@ It is built with **FastAPI** and **Python 3.13**, on **PostgreSQL** and **Keyclo
 | Component | Role |
 |---|---|
 | **cardioanalysis-api** (this repository) | HTTP API: accounts, rights, consents and features today; HRV endpoints from v0.4.0 |
-| [**cardiolab**](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/cardiolab) | Python library: sensor parsers (Polar, Garmin, HRV4Training, Apple Health), HRV protocols, scores and database access |
+| [**cardiolab**](https://gitlab.com/project-jmilon-devsecops/cardioanalysis/core/cardiolab) | Python library: sensor parsers (Polar, Garmin, HRV4Training, Apple Health), HRV protocols, scores and database access |
 | **Keycloak** | Identity provider: accounts, login, password policy, e-mail verification and sessions. It issues the access tokens |
 | **PostgreSQL** | A single database with a `cardioanalysis` schema. It holds both the API's tables and cardiolab's tables, linked by the Keycloak user id |
 | Web front (planned) | Logs in through Keycloak and calls this API |
@@ -557,7 +557,7 @@ The GitLab pipeline uses the centralised `python-fastapi` component. On every pu
 - a dependency audit and an SBOM;
 - Dockerfile checks.
 
-On `V-x.y.z` tags, which must match the version in `pyproject.toml`, the pipeline builds the image, scans it with Trivy and publishes it to `registry.gitlab.com/project-jmilon-devsecops/cardioanalysis/cardioanalysis-api:<version>`.
+On `V-x.y.z` tags, which must match the version in `pyproject.toml`, the pipeline builds the image, scans it with Trivy and publishes it to `registry.gitlab.com/project-jmilon-devsecops/cardioanalysis/backend/cardioanalysis-api:<version>`.
 
 To build and run it locally:
 
