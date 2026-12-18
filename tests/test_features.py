@@ -19,6 +19,8 @@ from app.dependencies import (
     get_accounts,
     get_auth_admin,
     get_features,
+    get_mailer,
+    get_registration,
     require_feature,
 )
 from app.main import app
@@ -28,6 +30,8 @@ from tests.fakes import (
     FakeAccountRepository,
     FakeAuthAdmin,
     FakeFeatureRepository,
+    FakeMailer,
+    FakeRegistrationRepository,
     make_account,
     make_feature,
 )
@@ -137,7 +141,10 @@ def _user(
 
 @pytest.fixture
 def gated(
-    accounts: FakeAccountRepository, features: FakeFeatureRepository
+    accounts: FakeAccountRepository,
+    features: FakeFeatureRepository,
+    registration: FakeRegistrationRepository,
+    mailer: FakeMailer,
 ) -> Iterator[TestClient]:
     """Client of a small app whose routes depend on features."""
     test_app = FastAPI()
@@ -158,6 +165,8 @@ def gated(
         get_accounts: lambda: accounts,
         get_features: lambda: features,
         get_auth_admin: lambda: FakeAuthAdmin(),
+        get_registration: lambda: registration,
+        get_mailer: lambda: mailer,
     }
     with TestClient(test_app) as client:
         yield client

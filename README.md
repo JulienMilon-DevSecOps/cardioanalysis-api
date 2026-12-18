@@ -500,6 +500,13 @@ uv run python -m app.migrate --all         # also privileged ones, with a single
 - A migration that needs an administrator role (`*.privileged.sql`) is applied only with `--privileged`, never by the application role. There are none today.
 - With Docker: `docker run --rm --env-file .env.docker cardioanalysis-api python -m app.migrate`.
 
+cardiolab's tables have their own migrations, shipped in the package. Apply them on a new database and after each cardiolab upgrade:
+
+```bash
+uv run python -c "from app.services.db import get_repository
+with get_repository() as repo: print(repo.run_migrations() or 'up to date')"
+```
+
 
 ## Tests
 
