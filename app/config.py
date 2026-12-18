@@ -59,6 +59,10 @@ MAIL_ADMIN_TO: str = os.getenv("MAIL_ADMIN_TO", "")
 # Adresse publique du site, pour les liens des e-mails (vide → pas de lien)
 APP_URL: str = os.getenv("APP_URL", "").rstrip("/")
 
+# Sites web autorisés à appeler l'API depuis un navigateur (app/cors.py) :
+# adresses séparées par des virgules, sans « / » final. Vide → aucun.
+CORS_ALLOWED_ORIGINS: str = os.getenv("CORS_ALLOWED_ORIGINS", "")
+
 # Routes publiques (/v1/public/*) : appels par minute et par adresse
 PUBLIC_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("PUBLIC_RATE_LIMIT_PER_MINUTE", "30"))
 
