@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Upgrading from 0.3.0**: apply the cardiolab migrations (`V008` to `V010`); the command is in
+the README, "Database and migrations".
+
+### Changed — cardiolab 0.12.0
+
+* **cardiolab ≥ 0.12.0** (was 0.6.0): deletion of one measurement, recognition of recording
+  files, spectrum and Poincaré data without matplotlib, for the import routes to come. No route
+  changes.
+* Tests: account deletion is checked on every cardiolab user table, built from cardiolab's own
+  migrations; the unit tests no longer need a running database.
+
 ## [0.3.0] - 2026-12-16
 
 Content of milestone **V-0.3.0**: accounts and beta. Authentication moves from Supabase to
