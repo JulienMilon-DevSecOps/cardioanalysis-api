@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Upgrading from 0.3.0**: apply the cardiolab migrations (`V008` to `V010`); the command is in
 the README, "Database and migrations".
 
+### Added — Import preview
+
+* **`POST /v1/imports/preview`**: says what a recording file holds (format, suggested type, date,
+  beats, duration, quality) without recording anything. Text and CSV files with RR intervals,
+  feature `import.polar`. The file is erased as soon as it is read.
+* **`IMPORT_MAX_SIZE_MB`** (default 10) and `app/uploads.py`: reading stops as soon as an upload
+  passes the limit (`413 file_too_large`). Recordings over 10,000 lines are refused before any
+  computation (`422 recording_too_long`).
+
 ### Added — Sports profile
 
 * **`PUT /v1/me/profile`**: main measurement, load method and physical data, with plausible

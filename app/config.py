@@ -63,6 +63,9 @@ APP_URL: str = os.getenv("APP_URL", "").rstrip("/")
 # adresses séparées par des virgules, sans « / » final. Vide → aucun.
 CORS_ALLOWED_ORIGINS: str = os.getenv("CORS_ALLOWED_ORIGINS", "")
 
+# Import de fichiers (app/uploads.py) : taille maximale d'un fichier, en Mo
+IMPORT_MAX_SIZE_MB: int = int(os.getenv("IMPORT_MAX_SIZE_MB", "10"))
+
 # Routes publiques (/v1/public/*) : appels par minute et par adresse
 PUBLIC_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("PUBLIC_RATE_LIMIT_PER_MINUTE", "30"))
 
