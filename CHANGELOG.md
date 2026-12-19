@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Upgrading from 0.3.0**: apply the cardiolab migrations (`V008` to `V010`); the command is in
 the README, "Database and migrations".
 
+### Added — CORS
+
+* **`CORS_ALLOWED_ORIGINS`** (`app/cors.py`): web sites allowed to call the API from a browser,
+  empty by default (nothing changes). Error responses carry the CORS headers too, unexpected
+  500 included, and `Retry-After` is readable. `*` or a malformed origin stops the start.
+
 ### Changed — cardiolab 0.12.0
 
 * **cardiolab ≥ 0.12.0** (was 0.6.0): deletion of one measurement, recognition of recording

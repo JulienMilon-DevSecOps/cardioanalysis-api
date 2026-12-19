@@ -92,6 +92,7 @@ cardioanalysis-api/
 ├── app/
 │   ├── main.py               # FastAPI app, router registration (/v1 prefix)
 │   ├── config.py             # Settings from environment variables / .env (ENV_FILE)
+│   ├── cors.py               # Web sites allowed to call the API from a browser
 │   ├── auth/                 # Access token verification → CurrentUser (get_current_user)
 │   ├── dependencies.py       # get_account (+ first call), require_status, require_admin, require_feature
 │   ├── routers/              # HTTP endpoints, no business logic
@@ -242,6 +243,7 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `MAIL_REPLY_TO` | Where replies go (a mailbox someone reads) | `contact@example.com` |
 | `MAIL_ADMIN_TO` | Recipient of the « new request » notification; empty → none | `admin@example.com` |
 | `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
+| `CORS_ALLOWED_ORIGINS` | Web sites allowed to call the API from a browser: comma-separated origins, without a trailing slash (`http://localhost:5173` for a local Vite site). Empty → none. `*` or a malformed origin stops the start. Cookies are never accepted | `https://app.example.com` |
 | `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, run uvicorn with `--proxy-headers` | `30` |
 | `WAITLIST_RETENTION_DAYS` | Days after which a waiting-list address never notified is deleted | `365` |
 | `WAITLIST_MAX_ENTRIES` | Maximum size of the waiting list; past it, new addresses are not added (same answer) | `10000` |

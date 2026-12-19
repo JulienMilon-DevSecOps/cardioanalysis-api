@@ -9,7 +9,8 @@ import time
 
 from fastapi import FastAPI, Request
 
-from app.config import APP_VERSION
+from app.config import APP_VERSION, CORS_ALLOWED_ORIGINS
+from app.cors import allow_origins, parse_origins
 from app.routers import (
     admin_features_router,
     admin_registration_router,
@@ -98,3 +99,7 @@ async def add_process_time_header(request: Request, call_next):
     logger.debug("Request processed in %.4f seconds", process_time)
     response.headers["X-Process-Time"] = str(process_time)
     return response
+
+
+# Last: CORS must wrap the middlewares above (see allow_origins).
+allow_origins(app, parse_origins(CORS_ALLOWED_ORIGINS))
