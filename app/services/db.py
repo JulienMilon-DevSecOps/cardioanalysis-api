@@ -1,4 +1,4 @@
-"""Database access — the only module allowed to import cardiolab.
+"""Database access: connections built from the app settings.
 
 Builds an :class:`HRVRepository` configured from the app settings. Routers
 call this factory and handle the connection lifecycle (``with``) and any

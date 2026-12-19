@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Upgrading from 0.3.0**: apply the cardiolab migrations (`V008` to `V010`); the command is in
 the README, "Database and migrations".
 
+### Added — Sports profile
+
+* **`PUT /v1/me/profile`**: main measurement, load method and physical data, with plausible
+  ranges. The main measurement and the load method are locked once training sessions exist
+  (`409 recalculation_required`).
+* **`GET /v1/me`**: the profile gains `load_method`, `hr_max_used` (estimated from the age when no
+  HRmax is stored) and `hr_max_source`.
+* **`require_consent`** (`app/dependencies.py`): routes that write health data need the
+  `health_data` agreement (`403 consent_required`).
+
 ### Added — CORS
 
 * **`CORS_ALLOWED_ORIGINS`** (`app/cors.py`): web sites allowed to call the API from a browser,

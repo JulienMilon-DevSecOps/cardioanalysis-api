@@ -98,6 +98,7 @@ cardioanalysis-api/
 │   ├── routers/              # HTTP endpoints, no business logic
 │   │   ├── health.py         #   GET /health
 │   │   ├── auth.py           #   /v1/me (read, update, onboarding, delete)
+│   │   ├── profile.py        #   PUT /v1/me/profile
 │   │   ├── consents.py       #   /v1/me/consents
 │   │   ├── beta_survey.py    #   /v1/me/beta-survey
 │   │   ├── features.py       #   /v1/me/features, /v1/admin/features
@@ -116,6 +117,7 @@ cardioanalysis-api/
 │   │   ├── notifications.py  #   Which e-mail after which action
 │   │   ├── account_deletion.py # Erasure: cardiolab data, account, Keycloak user
 │   │   ├── audit.py          #   Administration journal
+│   │   ├── profile.py        #   Sports profile: estimated HRmax, locked choices
 │   │   ├── consents.py       #   Consent rules and history
 │   │   ├── settings.py       #   app_settings table
 │   │   ├── beta_survey.py    #   Beta survey: versioned questions, answers
@@ -262,8 +264,9 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | Method | Endpoint | Account status | Description |
 |--------|----------|----------------|-------------|
 | GET    | `/health` | — (public) | Health check and version |
-| GET    | `/v1/me` | any | The user (`id`, `email`), their account (`status`, `role`, `display_name`, `onboarding_completed`) and HRV profile. Rejected and suspended accounts get only their status (`profile: null`) |
+| GET    | `/v1/me` | any | The user (`id`, `email`), their account (`status`, `role`, `display_name`, `onboarding_completed`) and [sports profile](#sports-profile). Rejected and suspended accounts get only their status (`profile: null`) |
 | PATCH  | `/v1/me` | approved | Change the display name: `{"display_name": "..."}`, 1–50 characters. E-mail and password are changed in Keycloak |
+| PUT    | `/v1/me/profile` | approved, `health_data` agreed | Create or replace the [sports profile](#sports-profile) → the profile, as in `GET /v1/me` |
 | POST   | `/v1/me/onboarding/complete` | approved | Record that the user has seen the welcome screens (applies to all devices) → `204` |
 | DELETE | `/v1/me` | any (a valid token is enough) | Delete the account, all its data and the login → `204` (see [Account deletion](#account-deletion)) |
 | GET    | `/v1/me/consents` | any | Current state of every agreement, with the full history (see [Consents](#consents)) |
@@ -272,6 +275,23 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | PUT    | `/v1/me/beta-survey` | pending, approved | Create or replace the answers: `{"version": "2026-12", "answers": {"source": "linkedin", "sports": ["trail"]}}` |
 | DELETE | `/v1/me/beta-survey` | pending, approved | Delete the answers → `204` (safe to repeat) |
 | GET    | `/v1/me/features` | approved | Features the user can use, e.g. `{"features": [{"key": "readiness", "beta": false}, …]}`. The front builds its menu from this list (see [Features](#features)) |
+
+### Sports profile
+
+`PUT /v1/me/profile` replaces the whole profile. Every field is required, so that a forgotten one never erases a stored value; physical data may be `null`.
+
+| Field | Values |
+|---|---|
+| `primary_protocol` | Main daily measurement: `resting`, `orthostatic` |
+| `load_method` | Training load method: `hrv`, `banister`, `rpe` |
+| `sex` | `male`, `female` or `null` |
+| `birth_year` | Age reached this year between 18 and 100, or `null` |
+| `height_cm`, `weight_kg` | 100–250, 25–300, or `null` |
+| `hr_max`, `hr_rest` | Whole numbers, 100–230 and 25–120, or `null`; `hr_rest` lower than `hr_max` |
+
+- **Agreement.** Without the `health_data` agreement the answer is `403 consent_required`, with `consent_type`. The front asks for it, records it with `POST /v1/me/consents`, then sends the request again.
+- **Maximum heart rate.** The response adds `hr_max_used`: `hr_max`, or an estimate from the birth year (Tanaka, computed by cardiolab) when it is `null`. The estimate is never stored. `hr_max_source` tells where `hr_max_used` comes from: `provided`, `tanaka`, `field_test`, `observed`, or `null` if unknown. Sending back an unchanged `hr_max` keeps its source.
+- **Locked choices.** Every training session is computed with the main measurement and the load method. They can change while there is no session; then the answer is `409 recalculation_required` and nothing is written.
 
 ### Administration
 
@@ -327,8 +347,10 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Account status not allowed on this route | 403 | `account_pending`, `account_rejected`, `account_suspended` |
 | Not an administrator | 403 | `admin_only` |
 | Feature switched off for this account | 403 | `feature_disabled` |
+| Writing health data without the agreement | 403 | `consent_required` (+ `consent_type`) |
 | Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found`, `not_found` (waiting list) |
 | Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
+| Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |

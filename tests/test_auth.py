@@ -90,6 +90,8 @@ def with_profile(monkeypatch: pytest.MonkeyPatch) -> dict:
         "hr_max": None,
         "hr_rest": 55,
         "weight_kg": 78.0,
+        "load_method": "hrv",
+        "hr_max_source": None,
     }
     monkeypatch.setattr(auth_router, "get_repository", lambda: _FakeRepository(profile))
     return profile
@@ -248,7 +250,12 @@ class TestGetCurrentUser:
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
         assert body["id"] == _USER_WITH_PROFILE_ID
-        assert body["profile"] == with_profile
+        profile = body["profile"]
+        assert profile["hr_max_used"] is not None
+        assert profile["hr_max_source"] == "tanaka"
+        assert {k: profile[k] for k in with_profile if k != "hr_max_source"} == {
+            k: v for k, v in with_profile.items() if k != "hr_max_source"
+        }
         assert body["account"] == {
             "status": "approved",
             "role": "user",

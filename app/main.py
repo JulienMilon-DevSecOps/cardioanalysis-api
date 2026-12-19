@@ -21,6 +21,7 @@ from app.routers import (
     consents_router,
     features_router,
     health_router,
+    profile_router,
     public_registration_router,
     public_waitlist_router,
 )
@@ -79,6 +80,7 @@ API_V1_PREFIX = "/v1"
 
 app.include_router(health_router)
 app.include_router(auth_router, prefix=API_V1_PREFIX)
+app.include_router(profile_router, prefix=API_V1_PREFIX)
 app.include_router(consents_router, prefix=API_V1_PREFIX)
 app.include_router(beta_survey_router, prefix=API_V1_PREFIX)
 app.include_router(features_router, prefix=API_V1_PREFIX)

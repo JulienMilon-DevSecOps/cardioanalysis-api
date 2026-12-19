@@ -4,21 +4,11 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, StringConstraints
 
+from app.schemas.profile import UserProfileResponse
+
 DisplayName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)
 ]
-
-
-class UserProfileResponse(BaseModel):
-    """HRV-relevant profile fields, from cardiolab's ``user_profiles`` table."""
-
-    primary_protocol: str
-    sex: str | None = None
-    birth_year: int | None = None
-    height_cm: float | None = None
-    hr_max: int | None = None
-    hr_rest: int | None = None
-    weight_kg: float | None = None
 
 
 class AccountResponse(BaseModel):
