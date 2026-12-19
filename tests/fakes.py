@@ -677,3 +677,37 @@ class FakeWaitlistRepository:
     def opened(self) -> Iterator["FakeWaitlistRepository"]:
         """Stand-in for the connection opened after the response."""
         yield self
+
+
+class FakeHRVRepository:
+    """The part of cardiolab's ``HRVRepository`` used for profiles, in memory.
+
+    ``get_repository`` can be replaced by ``lambda: fake``: the same store is
+    reopened by every ``with``.
+    """
+
+    def __init__(self) -> None:
+        """Start without any profile or training session."""
+        self.profiles: dict[str, dict] = {}
+        self.sessions: dict[str, list[dict]] = {}
+
+    def __enter__(self) -> "FakeHRVRepository":
+        """Support ``with get_repository() as repo``."""
+        return self
+
+    def __exit__(self, *exc_info: object) -> bool:
+        """Nothing to close."""
+        return False
+
+    def load_user_profile(self, user_id: str) -> dict | None:
+        """Return a copy of the stored row, or ``None``."""
+        row = self.profiles.get(user_id)
+        return dict(row) if row else None
+
+    def load_training_sessions(self, user_id: str) -> list[dict]:
+        """Return the user's sessions."""
+        return list(self.sessions.get(user_id, []))
+
+    def save_user_profile(self, user_id: str, **fields: object) -> None:
+        """Replace the stored row."""
+        self.profiles[user_id] = {"user_id": user_id, **fields}

@@ -34,7 +34,17 @@ from tests.fakes import (
 )
 from tests.tokens import auth_headers
 
-_PROFILE = {"primary_protocol": "resting"}
+_PROFILE = {
+    "primary_protocol": "resting",
+    "sex": None,
+    "birth_year": None,
+    "height_cm": None,
+    "hr_max": None,
+    "hr_rest": None,
+    "weight_kg": None,
+    "load_method": "hrv",
+    "hr_max_source": None,
+}
 
 
 def _headers(sub: str) -> dict[str, str]:

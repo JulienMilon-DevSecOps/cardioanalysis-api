@@ -1,4 +1,4 @@
-"""Integration test of the erasure of cardiolab data, against a real Postgres.
+"""Integration tests of cardiolab data (erasure, profile), against a real Postgres.
 
 Activated when ``DB_HOST_TEST`` is set. The tables are built by cardiolab's
 own migrations as temporary tables: ``search_path`` is limited to ``pg_temp``,
@@ -11,11 +11,19 @@ import os
 import uuid
 from collections.abc import Iterator
 from contextlib import nullcontext
+from dataclasses import replace
 
 import pytest
 from cardiolab.database.repository import HRVRepository
 
 from app.services import db
+from app.services.profile import (
+    Profile,
+    ProfileValues,
+    RecalculationRequiredError,
+    load_profile,
+    save_profile,
+)
 
 # Values of the required columns, by type; text columns receive the user id, so
 # that keys such as activity_id differ between users.
@@ -105,3 +113,30 @@ def test_erasure_leaves_no_row_in_any_user_table(repo: HRVRepository) -> None:
         assert counts == dict.fromkeys(tables, 1)
         assert {t: _count(cur, t, erased) for t in tables} == dict.fromkeys(tables, 0)
         assert {t: _count(cur, t, kept) for t in tables} == dict.fromkeys(tables, 1)
+
+
+def test_profile_is_saved_read_back_and_locked(repo: HRVRepository) -> None:
+    """Every value survives the real table; a session locks the load method."""
+    user_id = str(uuid.uuid4())
+    values = ProfileValues(
+        primary_protocol="orthostatic",
+        load_method="banister",
+        sex="female",
+        birth_year=1990,
+        height_cm=170.5,
+        weight_kg=62.3,
+        hr_max=188,
+        hr_rest=52,
+    )
+    assert load_profile(repo, user_id) is None
+
+    saved = save_profile(repo, user_id, values)
+
+    assert load_profile(repo, user_id) == saved == Profile(values, "provided")
+    with repo._conn.cursor() as cur:
+        _insert_row(cur, "hrv_training_sessions", user_id)
+    with pytest.raises(RecalculationRequiredError):
+        save_profile(repo, user_id, replace(values, load_method="rpe", hr_rest=50))
+    assert load_profile(repo, user_id) == saved
+    lighter = replace(values, weight_kg=61.0)
+    assert save_profile(repo, user_id, lighter).values == lighter
