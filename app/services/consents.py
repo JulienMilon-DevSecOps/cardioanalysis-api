@@ -144,6 +144,14 @@ def current_states(
     ]
 
 
+def has_agreed(history: Sequence[ConsentRecord], consent_type: ConsentType) -> bool:
+    """Tell whether the latest answer is an agreement, whatever its version.
+
+    ``history`` is newest first.
+    """
+    return next((r.granted for r in history if r.consent_type == consent_type), False)
+
+
 def decide(
     consent_type: ConsentType,
     *,

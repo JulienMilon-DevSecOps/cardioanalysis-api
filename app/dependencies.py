@@ -11,6 +11,8 @@ account read from the database. Order of the chain::
                          503 auth_admin_unavailable)
     require_status()  → + allowed statuses            (403 account_<status>)
     require_admin     → + approved and role admin     (403 account_<status>, admin_only)
+    require_consent() → + approved and agreement given (403 account_<status>,
+                                                         consent_required)
     require_feature() → + approved and feature on      (403 account_<status>,
                                                          feature_disabled)
 
@@ -44,7 +46,7 @@ from app.services.accounts import (
 )
 from app.services.audit import AuditRepository
 from app.services.beta_survey import BetaSurveyRepository
-from app.services.consents import ConsentRepository
+from app.services.consents import ConsentRepository, ConsentType, has_agreed
 from app.services.db import erase_health_data, get_connection
 from app.services.features import FeatureRepository, is_enabled
 from app.services.first_login import (
@@ -338,4 +340,37 @@ def require_feature(key: str) -> Callable[..., Account]:
 
     # Lets tests find which routes depend on a feature
     dependency.feature_key = key  # type: ignore[attr-defined]
+    return dependency
+
+
+def require_consent(consent_type: ConsentType) -> Callable[..., Account]:
+    """Build a dependency that only lets approved accounts that agreed through.
+
+    Usage: ``account: Annotated[Account, Depends(require_consent(HEALTH_DATA))]``,
+    on every route that writes health data. An agreement to an older version of
+    the document is enough.
+
+    Raises:
+        HTTPException: 403 ``account_<status>`` if the account is not
+            approved, 403 ``consent_required`` if the agreement is missing or
+            withdrawn; ``consent_type`` tells the front which one to ask for.
+
+    """
+    approved = require_status(AccountStatus.APPROVED)
+
+    def dependency(
+        account: Annotated[Account, Depends(approved)],
+        consents: Annotated[ConsentRepository, Depends(get_consents)],
+    ) -> Account:
+        if not has_agreed(consents.history(account.user_id), consent_type):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "consent_required",
+                    "message": "An agreement is needed first",
+                    "consent_type": str(consent_type),
+                },
+            )
+        return account
+
     return dependency
