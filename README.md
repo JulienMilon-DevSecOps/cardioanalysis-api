@@ -54,7 +54,7 @@ Available today (v0.3.0):
 - **E-mails**: account opened, request not accepted, registration open again; new request for the administrator.
 - **Feature flags**.
 
-The HRV endpoints (import, measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
+The [preview of a recording file](#file-import) is available. The other HRV endpoints (import, measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
 
 
 ## Architecture
@@ -93,12 +93,14 @@ cardioanalysis-api/
 │   ├── main.py               # FastAPI app, router registration (/v1 prefix)
 │   ├── config.py             # Settings from environment variables / .env (ENV_FILE)
 │   ├── cors.py               # Web sites allowed to call the API from a browser
+│   ├── uploads.py            # Size limit of the uploaded files
 │   ├── auth/                 # Access token verification → CurrentUser (get_current_user)
 │   ├── dependencies.py       # get_account (+ first call), require_status, require_admin, require_feature
 │   ├── routers/              # HTTP endpoints, no business logic
 │   │   ├── health.py         #   GET /health
 │   │   ├── auth.py           #   /v1/me (read, update, onboarding, delete)
 │   │   ├── profile.py        #   PUT /v1/me/profile
+│   │   ├── imports.py        #   /v1/imports (preview of a recording file)
 │   │   ├── consents.py       #   /v1/me/consents
 │   │   ├── beta_survey.py    #   /v1/me/beta-survey
 │   │   ├── features.py       #   /v1/me/features, /v1/admin/features
@@ -118,6 +120,7 @@ cardioanalysis-api/
 │   │   ├── account_deletion.py # Erasure: cardiolab data, account, Keycloak user
 │   │   ├── audit.py          #   Administration journal
 │   │   ├── profile.py        #   Sports profile: estimated HRmax, locked choices
+│   │   ├── imports.py        #   Recording files: reading, refusals, preview
 │   │   ├── consents.py       #   Consent rules and history
 │   │   ├── settings.py       #   app_settings table
 │   │   ├── beta_survey.py    #   Beta survey: versioned questions, answers
@@ -246,6 +249,7 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `MAIL_ADMIN_TO` | Recipient of the « new request » notification; empty → none | `admin@example.com` |
 | `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
 | `CORS_ALLOWED_ORIGINS` | Web sites allowed to call the API from a browser: comma-separated origins, without a trailing slash (`http://localhost:5173` for a local Vite site). Empty → none. `*` or a malformed origin stops the start. Cookies are never accepted | `https://app.example.com` |
+| `IMPORT_MAX_SIZE_MB` | Maximum size of an uploaded file, in MB; over it → `413 file_too_large` | `10` |
 | `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, run uvicorn with `--proxy-headers` | `30` |
 | `WAITLIST_RETENTION_DAYS` | Days after which a waiting-list address never notified is deleted | `365` |
 | `WAITLIST_MAX_ENTRIES` | Maximum size of the waiting list; past it, new addresses are not added (same answer) | `10000` |
@@ -292,6 +296,31 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Agreement.** Without the `health_data` agreement the answer is `403 consent_required`, with `consent_type`. The front asks for it, records it with `POST /v1/me/consents`, then sends the request again.
 - **Maximum heart rate.** The response adds `hr_max_used`: `hr_max`, or an estimate from the birth year (Tanaka, computed by cardiolab) when it is `null`. The estimate is never stored. `hr_max_source` tells where `hr_max_used` comes from: `provided`, `tanaka`, `field_test`, `observed`, or `null` if unknown. Sending back an unchanged `hr_max` keeps its source.
 - **Locked choices.** Every training session is computed with the main measurement and the load method. They can change while there is no session; then the answer is `409 recalculation_required` and nothing is written.
+
+### File import
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| POST   | `/v1/imports/preview` | approved, feature `import.polar` | Say what a recording file holds (form field `file`). Nothing is recorded |
+
+```json
+{
+  "format": "rr_text",
+  "suggested_type": "resting",
+  "reason": "5.0 min at a stable heart rate (67 bpm), without a change of position",
+  "date": null,
+  "n_beats": 330,
+  "duration_sec": 297.2,
+  "quality": {"grade": "good", "artifact_pct": 0.0}
+}
+```
+
+- **Files.** Text with one RR interval (ms) per line, or CSV with an RR column (Polar, Elite HRV). The format is recognised from the content, not from the extension.
+- **Type.** `resting`, `orthostatic`, `workout` or `unknown`: a suggestion for the user to confirm. `reason` is cardiolab's sentence, in English.
+- **Date.** `null` when the file does not say it, never today's date: the front asks the user.
+- **Quality.** Computed once the artefacts are corrected. `artifact_pct` is the share of corrected beats.
+- **Nothing is kept.** The file is erased as soon as it is read, even after an error; its name is neither logged nor returned. The front sends it again to import it.
+- **Limits.** `IMPORT_MAX_SIZE_MB`, and 10,000 lines (about 2.5 h at rest) because the analysis time grows with the number of beats. The front should check the size first: when the API refuses a large file before its end, a browser may report a network error instead of the `413`.
 
 ### Administration
 
@@ -351,6 +380,8 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found`, `not_found` (waiting list) |
 | Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
+| Uploaded file over `IMPORT_MAX_SIZE_MB` | 413 | `file_too_large` (+ `max_size_mb`) |
+| File of an unknown or unsupported format; empty or damaged; without RR intervals; too long | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |
