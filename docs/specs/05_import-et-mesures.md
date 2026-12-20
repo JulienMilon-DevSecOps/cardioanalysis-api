@@ -17,6 +17,7 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 5. Si une mesure existe déjà ce jour-là, le site montre l'ancienne et demande confirmation.
 6. Le sportif voit son résultat.
 7. Plus tard, il retrouve ses mesures dans une liste, en ouvre une, ou la supprime.
+8. Dans le détail d'une mesure, il voit ses graphiques : intervalles RR et fréquence cardiaque au fil du temps, spectre, nuage de Poincaré.
 
 ## Règles
 
@@ -99,6 +100,18 @@ arrêter l'enregistrement.
 | **IMP-40** | Après une suppression, les scores de forme des jours suivants sont recalculés, pour le même type de mesure. La charge d'entraînement du jour, si elle dépendait de ce score, est effacée, comme le fait cardiolab : elle attend une nouvelle mesure. | auto |
 | **IMP-41** | Supprimer une mesure qui n'existe plus répond qu'elle est introuvable et ne change rien. | auto, manuel |
 
+### Graphiques d'une mesure
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **IMP-42** | Les graphiques sont calculés à la demande à partir des intervalles RR enregistrés : rien de plus n'est gardé en base. Les droits sont ceux du détail (IMP-33, IMP-34). | auto |
+| **IMP-43** | Quatre séries : les intervalles RR et la fréquence cardiaque au fil du temps, le spectre de puissance, le nuage de Poincaré. Chaque point porte ses valeurs exactes, que le site affiche au survol, et chaque série donne ses unités. | auto, manuel |
+| **IMP-44** | Les séries sont celles de l'analyse : artefacts corrigés et valeurs impossibles retirées, comme cardiolab le fait. Les valeurs du détail s'y retrouvent : les puissances VLF, LF et HF sont les aires du spectre, SD1 et SD2 ceux du nuage. Les battements corrigés sont signalés par leur temps, pour que le site les distingue. | auto, manuel |
+| **IMP-45** | Les séries dans le temps couvrent toute la mesure, du premier au dernier battement. Pour un test orthostatique, elles donnent les limites des phases allongée, de transition et debout. | auto, manuel |
+| **IMP-46** | Le spectre s'arrête à 0,4 Hz, la fin des hautes fréquences. Il donne les limites des bandes VLF, LF et HF et la puissance de chacune. | auto |
+| **IMP-47** | Pour un test orthostatique, le spectre et le nuage portent sur une phase : allongée par défaut, ou debout. La transition, trop courte, n'en a pas. Une phase ne se demande que là : pour une mesure au repos, ou pour les séries dans le temps, elle est refusée. | auto, manuel |
+| **IMP-48** | Une mesure sans intervalles RR enregistrés, venue d'un ancien import, a son détail mais pas de graphiques. | auto |
+
 ## Refus
 
 Le site choisit son message d'après le code, jamais d'après le texte de l'API.
@@ -121,13 +134,19 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 | Mesure introuvable, ou d'un autre utilisateur | 404 | `measurement_not_found` | IMP-34, IMP-41 |
 | Période à l'envers (début après fin) | 422 | `invalid_period` | IMP-35 |
 | Filtre ou page hors limites | 422 | — | IMP-35, IMP-36 |
+| Mesure sans intervalles RR | 404 | `raw_data_missing` | IMP-48 |
+| Phase demandée pour une mesure au repos ou une série dans le temps | 422 | `phase_not_available` | IMP-47 |
+| Phases d'un test plus trouvées par la version actuelle de cardiolab | 422 | `phases_not_detected` | IMP-45 |
+| Série ou phase inconnue | 422 | — | IMP-43, IMP-47 |
 
 ## Hors périmètre
 
 - Fichiers Garmin et HRV4Training : prévus dans la version 0.4.0.
 - Test orthostatique en deux fichiers, un par position.
 - Historique et comparaison des tests orthostatiques : version 0.8.0.
-- Points des graphiques d'une mesure : prévu dans la version 0.4.0.
+- Images des graphiques : l'API ne renvoie que les points. Le site en fait des graphiques interactifs, avec les valeurs au survol.
+- Graphiques des séances d'entraînement : version 0.6.0.
+- Choix de la méthode du spectre : celle de l'analyse (Lomb-Scargle).
 - Export des mesures : version 0.5.0.
 - Autres protocoles (cohérence, récupération…) : version 0.8.0.
 - Heure de la mesure : la base ne garde que la date.
