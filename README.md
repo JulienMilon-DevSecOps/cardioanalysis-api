@@ -54,7 +54,7 @@ Available today (v0.3.0):
 - **E-mails**: account opened, request not accepted, registration open again; new request for the administrator.
 - **Feature flags**.
 
-The [preview of a recording file](#file-import) is available. The other HRV endpoints (import, measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
+[Importing a resting measurement](#file-import) is available. The other HRV endpoints (measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
 
 
 ## Architecture
@@ -100,7 +100,7 @@ cardioanalysis-api/
 │   │   ├── health.py         #   GET /health
 │   │   ├── auth.py           #   /v1/me (read, update, onboarding, delete)
 │   │   ├── profile.py        #   PUT /v1/me/profile
-│   │   ├── imports.py        #   /v1/imports (preview of a recording file)
+│   │   ├── imports.py        #   /v1/imports (preview, then import)
 │   │   ├── consents.py       #   /v1/me/consents
 │   │   ├── beta_survey.py    #   /v1/me/beta-survey
 │   │   ├── features.py       #   /v1/me/features, /v1/admin/features
@@ -121,6 +121,7 @@ cardioanalysis-api/
 │   │   ├── audit.py          #   Administration journal
 │   │   ├── profile.py        #   Sports profile: estimated HRmax, locked choices
 │   │   ├── imports.py        #   Recording files: reading, refusals, preview
+│   │   ├── measurements.py   #   Measurements: analysis, storage, scores of the next days
 │   │   ├── consents.py       #   Consent rules and history
 │   │   ├── settings.py       #   app_settings table
 │   │   ├── beta_survey.py    #   Beta survey: versioned questions, answers
@@ -302,6 +303,9 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | Method | Endpoint | Access | Description |
 |--------|----------|--------|-------------|
 | POST   | `/v1/imports/preview` | approved, feature `import.polar` | Say what a recording file holds (form field `file`). Nothing is recorded |
+| POST   | `/v1/imports` | approved, feature `import.polar`, `health_data` agreed | Analyse and record a measurement (form fields `file`, `protocol`, `date`, `replace`) → `201`, or `200` if it replaced one |
+
+**Preview**
 
 ```json
 {
@@ -321,6 +325,26 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Quality.** Computed once the artefacts are corrected. `artifact_pct` is the share of corrected beats.
 - **Nothing is kept.** The file is erased as soon as it is read, even after an error; its name is neither logged nor returned. The front sends it again to import it.
 - **Limits.** `IMPORT_MAX_SIZE_MB`, and 10,000 lines (about 2.5 h at rest) because the analysis time grows with the number of beats. The front should check the size first: when the API refuses a large file before its end, a browser may report a network error instead of the `413`.
+
+**Import**
+
+```json
+{
+  "protocol": "resting",
+  "date": "2026-12-19",
+  "score": 62.4,
+  "rmssd": 41.5,
+  "mean_hr": 66.6,
+  "duration_sec": 297.2,
+  "quality": {"grade": "good", "artifact_pct": 0.0}
+}
+```
+
+- **Fields.** `protocol` is `resting`; `date` is `YYYY-MM-DD`, not in the future; `replace` is `false` by default. The `Location` header gives the address of the measurement.
+- **One measurement per day.** If the day already has one, the answer is `409 measurement_exists`, with its summary in `detail.measurement`, and nothing is written. The front warns the user, then sends the request again with `replace=true`.
+- **Score.** 0 to 100, compared with the previous days (50 without any). Adding or replacing a measurement recomputes the scores of the following days, and the training loads built from them, in the same transaction.
+- **What is stored.** The results and the RR intervals. The file and its name are not.
+- **Length.** From 1 minute to 2,000 beats (about 30 minutes): the memory used by the analysis grows with the square of the number of beats. One analysis runs at a time.
 
 ### Administration
 
@@ -381,6 +405,8 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
 | Uploaded file over `IMPORT_MAX_SIZE_MB` | 413 | `file_too_large` (+ `max_size_mb`) |
+| Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
+| Importing with a future date; recording under 1 minute; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `unusable_signal` |
 | File of an unknown or unsupported format; empty or damaged; without RR intervals; too long | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |

@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Upgrading from 0.3.0**: apply the cardiolab migrations (`V008` to `V010`); the command is in
 the README, "Database and migrations".
 
+### Added — Import of a resting measurement
+
+* **`POST /v1/imports`**: analyses a recording and stores its results and RR intervals, one
+  measurement per day. An existing one is replaced only with `replace=true`
+  (`409 measurement_exists` otherwise). Needs the `health_data` agreement.
+* The scores of the following days, and the training loads built from them, are recomputed in the
+  same transaction, with the same result as cardiolab's full reprocessing.
+* `user_lock` (`app/services/db.py`): one change at a time to a user's health data.
+* CORS: the `Location` header is readable by the site.
+
 ### Added — Import preview
 
 * **`POST /v1/imports/preview`**: says what a recording file holds (format, suggested type, date,
