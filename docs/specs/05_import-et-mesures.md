@@ -45,27 +45,43 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 | **IMP-10** | Si le fichier ne contient pas de date, la date est vide. Le site la demande, sans proposer celle du jour comme si elle venait du fichier. | auto, manuel |
 | **IMP-11** | La qualité est évaluée après correction des battements anormaux, comme à l'import. | auto |
 
-### Import d'une mesure au repos
+### Import
 
 | Règle | Description | Vérifiée par |
 |---|---|---|
-| **IMP-12** | Seules les mesures au repos peuvent être importées. | auto, manuel |
+| **IMP-12** | Deux types de mesure peuvent être importés : au repos et test orthostatique. Le type est celui que le sportif a confirmé, jamais un autre. | auto, manuel |
 | **IMP-13** | La date va du 1er janvier 2000 à aujourd'hui. « Aujourd'hui » tient compte du fuseau horaire le plus avancé, pour ne bloquer personne. | auto, manuel |
-| **IMP-14** | L'enregistrement dure au moins 1 minute, battements impossibles retirés, et compte au plus 2 000 battements, soit environ 30 minutes. | auto, manuel |
+| **IMP-14** | Une mesure au repos dure au moins 1 minute, battements impossibles retirés. Les deux types comptent au plus 2 000 battements, soit environ 30 minutes. | auto, manuel |
 | **IMP-15** | Le signal doit être un rythme cardiaque exploitable. Un signal parfaitement plat est refusé. | auto, manuel |
-| **IMP-16** | Il y a une seule mesure au repos par jour. Si le jour est pris, l'import est refusé, l'ancienne mesure est montrée et rien ne change. | auto, manuel |
+| **IMP-16** | Il y a une seule mesure par jour et par type : une mesure au repos et un test orthostatique peuvent avoir la même date. Si le jour est déjà pris pour ce type, l'import est refusé, l'ancienne mesure est montrée et rien ne change. | auto, manuel |
 | **IMP-17** | L'ancienne mesure est remplacée seulement si la demande le confirme. Confirmer alors que le jour est libre crée simplement la mesure. | auto, manuel |
 | **IMP-18** | Les résultats et les intervalles RR sont enregistrés. | auto, manuel |
 
-### Score
+### Test orthostatique
+
+Le sportif reste allongé environ 5 minutes, se lève, puis reste debout environ 5 minutes, sans
+arrêter l'enregistrement.
 
 | Règle | Description | Vérifiée par |
 |---|---|---|
-| **IMP-19** | Le score va de 0 à 100 et compare la mesure aux jours précédents. Il reste à 50 tant qu'il y a moins de 6 jours de mesure avant elle : le site doit l'expliquer. | auto, manuel |
-| **IMP-20** | Ajouter ou remplacer une mesure recalcule les scores des jours suivants. Ceux d'avant ne changent pas. | auto, manuel |
-| **IMP-21** | Si la charge d'entraînement du sportif dépend de son score du matin, les charges concernées sont recalculées aussi. | auto |
+| **IMP-25** | Le test est un seul enregistrement continu. Le moment du lever est trouvé automatiquement : la fréquence cardiaque monte d'au moins 10 bpm et reste élevée. | auto, manuel |
+| **IMP-26** | Les phases allongée et debout durent chacune au moins 4 minutes. Si le lever n'est pas trouvé ou si une phase est trop courte, le test est refusé et rien n'est enregistré. | auto, manuel |
+| **IMP-27** | Le résultat donne deux scores de 0 à 100 : le **score de forme**, comme pour une mesure au repos, et le **score de réponse au lever**, qui ne dépend d'aucun autre jour. | auto, manuel |
+| **IMP-28** | Le score de forme compare la phase allongée à celles des tests précédents, jamais aux mesures au repos. | auto, manuel |
+| **IMP-29** | Le résultat montre aussi la hausse de fréquence cardiaque au lever. Pour les phases allongée et debout : durée, fréquence cardiaque, variabilité (RMSSD) et qualité. Pour le lever, trop court pour la variabilité : durée et fréquence maximale. | auto, manuel |
+| **IMP-30** | La hausse de fréquence cardiaque au lever est située par rapport à des repères : **faible** sous 5 bpm, **habituelle** de 5 à 30 bpm, **élevée** au-dessus de 30 bpm. Les limites sont renvoyées avec le résultat, pour que le site les affiche. | auto, manuel |
+| **IMP-31** | Un repère n'est pas un diagnostic : aucun nom de maladie ni mot comme « anormal » n'est renvoyé. Le site explique chaque repère et précise qu'un test isolé ne permet pas de conclure. | auto, manuel |
+| **IMP-32** | La variabilité n'a pas de repère général, car elle diffère trop d'une personne à l'autre : le score de forme la compare aux tests précédents du sportif. | auto |
+
+### Score de forme
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **IMP-19** | Le score va de 0 à 100 et compare la mesure à celles du même type des jours précédents. Il reste à 50 tant qu'il y a moins de 6 jours de mesure avant elle : le site doit l'expliquer. | auto, manuel |
+| **IMP-20** | Ajouter ou remplacer une mesure recalcule les scores de forme des jours suivants, pour le même type de mesure. Ceux d'avant ne changent pas. | auto, manuel |
+| **IMP-21** | Si la charge d'entraînement du sportif dépend du score de forme de sa mesure principale, les charges concernées sont recalculées aussi. | auto |
 | **IMP-22** | Une mesure ancienne, enregistrée sans intervalles RR, garde son score. | auto |
-| **IMP-23** | L'import réussit en entier ou ne change rien. | non testée |
+| **IMP-23** | L'import réussit en entier ou ne change rien. | auto |
 | **IMP-24** | Deux imports du même sportif passent l'un après l'autre. | auto |
 
 ## Refus
@@ -83,13 +99,16 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 | Aucun intervalle RR | 422 | `no_rr_intervals` | IMP-04 |
 | Trop de lignes ou de battements | 422 | `recording_too_long` | IMP-06, IMP-14 |
 | Trop court | 422 | `recording_too_short` | IMP-14 |
+| Lever non trouvé, ou phase trop courte | 422 | `phases_not_detected` | IMP-25, IMP-26 |
 | Signal inexploitable | 422 | `unusable_signal` | IMP-15 |
 | Date à venir | 422 | `future_date` | IMP-13 |
 | Jour déjà pris | 409 | `measurement_exists` | IMP-16 |
 
 ## Hors périmètre
 
-- Test orthostatique, fichiers Garmin et HRV4Training : prévus dans la version 0.4.0.
+- Fichiers Garmin et HRV4Training : prévus dans la version 0.4.0.
+- Test orthostatique en deux fichiers, un par position.
+- Historique et comparaison des tests orthostatiques : version 0.8.0.
 - Consulter et supprimer une mesure : prévu dans la version 0.4.0.
 - Séances d'entraînement : version 0.6.0.
 - Apple Santé : reporté.

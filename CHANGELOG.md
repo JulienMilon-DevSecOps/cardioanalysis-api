@@ -23,6 +23,21 @@ the README, "Database and migrations".
 * **`IDENTITY_DIR` has no default any more**: set it in `.env` to let the tests start your local
   PostgreSQL and Keycloak. Containers are found by service name, whatever the project name.
 
+### Added — Import of an orthostatic test
+
+* **`POST /v1/imports`** accepts `protocol=orthostatic`: one recording, lying then standing. The
+  answer gives the readiness (lying phase, compared with the previous tests), the response to
+  standing, the rise of the heart rate with its references, and the phases.
+  `422 phases_not_detected` without a change of position or with a phase under 4 minutes.
+* A resting measurement and an orthostatic test can share a day. The scores of the following
+  tests, and the training loads when the test is the main measurement, are recomputed.
+* The response is one schema per protocol, told apart by `protocol`.
+
+### Fixed — Logs
+
+* cardiolab's physiological warnings, which quote values of the recording, are no longer written
+  to the logs.
+
 ### Added — Documentation
 
 * **`docs/`** (in French): functional specifications with numbered rules, and a manual test page
@@ -64,11 +79,12 @@ the README, "Database and migrations".
   empty by default (nothing changes). Error responses carry the CORS headers too, unexpected
   500 included, and `Retry-After` is readable. `*` or a malformed origin stops the start.
 
-### Changed — cardiolab 0.12.0
+### Changed — cardiolab 0.13.0
 
-* **cardiolab ≥ 0.12.0** (was 0.6.0): deletion of one measurement, recognition of recording
-  files, spectrum and Poincaré data without matplotlib, for the import routes to come. No route
-  changes.
+* **cardiolab ≥ 0.13.0** (was 0.6.0): deletion of one measurement, recognition of recording
+  files, spectrum and Poincaré data without matplotlib, bounded memory for long recordings.
+* The response to standing of the orthostatic tests is corrected: **reprocess the tests already
+  stored** (`reprocess_sessions`, protocol `orthostatic`).
 * Tests: account deletion is checked on every cardiolab user table, built from cardiolab's own
   migrations; the unit tests no longer need a running database.
 
