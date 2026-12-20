@@ -56,6 +56,7 @@ Available today (v0.3.0):
 
 [Importing a resting measurement](#file-import) is available. The other HRV endpoints (measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
 
+The functional specifications (numbered rules) and the manual test procedures are in [docs/](docs/README.md), in French.
 
 ## Architecture
 
@@ -342,7 +343,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 
 - **Fields.** `protocol` is `resting`; `date` is `YYYY-MM-DD`, not in the future; `replace` is `false` by default. The `Location` header gives the address of the measurement.
 - **One measurement per day.** If the day already has one, the answer is `409 measurement_exists`, with its summary in `detail.measurement`, and nothing is written. The front warns the user, then sends the request again with `replace=true`.
-- **Score.** 0 to 100, compared with the previous days (50 without any). Adding or replacing a measurement recomputes the scores of the following days, and the training loads built from them, in the same transaction.
+- **Score.** 0 to 100, compared with the previous days (50 until there are 6 previous days). Adding or replacing a measurement recomputes the scores of the following days, and the training loads built from them, in the same transaction.
 - **What is stored.** The results and the RR intervals. The file and its name are not.
 - **Length.** From 1 minute to 2,000 beats (about 30 minutes): the memory used by the analysis grows with the square of the number of beats. One analysis runs at a time.
 
