@@ -14,7 +14,7 @@ from fastapi.responses import PlainTextResponse
 _METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 _REQUEST_HEADERS = ["Authorization", "Content-Type"]
 # Response headers the site may read, besides those every browser allows.
-_EXPOSED_HEADERS = ["Retry-After"]
+_EXPOSED_HEADERS = ["Location", "Retry-After"]
 
 
 def parse_origins(value: str) -> list[str]:

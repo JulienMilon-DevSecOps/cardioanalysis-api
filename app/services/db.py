@@ -6,6 +6,9 @@ call this factory and handle the connection lifecycle (``with``) and any
 object, it never touches FastAPI's request/response cycle.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import psycopg2
 from cardiolab.database.repository import HRVRepository
 
@@ -30,6 +33,25 @@ def erase_health_data(user_id: str) -> dict[str, int]:
     """
     with get_repository() as repo:
         return repo.delete_user_data(user_id)
+
+
+@contextmanager
+def user_lock(conn, user_id: str) -> Iterator[None]:
+    """Let one request at a time change the health data of ``user_id``.
+
+    ``conn`` is another connection than the repository's: the lock is released
+    when the block ends, once the repository has committed. Nothing else may
+    be pending on ``conn``.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"health-data:{user_id}",),
+        )
+    try:
+        yield
+    finally:
+        conn.rollback()
 
 
 def get_connection():

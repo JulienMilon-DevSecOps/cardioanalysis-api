@@ -122,7 +122,9 @@ class TestAllowedSite:
         response = site.get("/ok", headers={"Origin": _SITE})
 
         assert response.headers[_ALLOW] == _SITE
-        assert response.headers["access-control-expose-headers"] == "Retry-After"
+        assert (
+            response.headers["access-control-expose-headers"] == "Location, Retry-After"
+        )
 
     @pytest.mark.parametrize("path", ["/error/401", "/error/403", "/error/429", "/bug"])
     def test_errors_are_readable(self, site: TestClient, path: str) -> None:

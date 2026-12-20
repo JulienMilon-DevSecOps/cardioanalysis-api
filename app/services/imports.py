@@ -37,6 +37,8 @@ _MESSAGES = {
     "unsupported_format": "This file format is not supported",
     "unreadable_file": "The file is empty or damaged",
     "no_rr_intervals": "The file holds no RR intervals",
+    "recording_too_short": "The recording is too short to be analysed",
+    "unusable_signal": "The signal is not a usable heart rhythm",
     "recording_too_long": "The recording is too long to be a measurement",
 }
 

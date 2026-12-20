@@ -8,15 +8,28 @@ change here.
 """
 
 import os
+import random
+import threading
 import uuid
 from collections.abc import Iterator
 from contextlib import nullcontext
 from dataclasses import replace
+from datetime import date, timedelta
 
+import psycopg2
 import pytest
+from cardiolab.database import reprocess_sessions
 from cardiolab.database.repository import HRVRepository
+from cardiolab.sensors_tools import Recording
+from cardiolab.signals.quality import signal_quality
+from cardiolab.signals.rr import RRSeries
 
 from app.services import db
+from app.services.measurements import (
+    MeasurementExistsError,
+    analyse_resting,
+    record_resting,
+)
 from app.services.profile import (
     Profile,
     ProfileValues,
@@ -140,3 +153,111 @@ def test_profile_is_saved_read_back_and_locked(repo: HRVRepository) -> None:
     assert load_profile(repo, user_id) == saved
     lighter = replace(values, weight_kg=61.0)
     assert save_profile(repo, user_id, lighter).values == lighter
+
+
+def _recording(seed: int) -> Recording:
+    """Five minutes at rest, different for each seed."""
+    rng = random.Random(seed)  # noqa: S311 — not cryptographic
+    centre, spread = rng.randint(850, 1000), rng.randint(30, 90)
+    rr = RRSeries([centre + rng.uniform(-spread, spread) for _ in range(330)])
+    return Recording(
+        rr=rr,
+        date=None,
+        n_beats=330,
+        duration_sec=float(rr.duration),
+        quality=signal_quality(rr),
+        suggested_type="resting",
+        reason="",
+    )
+
+
+def _import(repo, user_id: str, day: date, seed: int, *, replace: bool = False):
+    recording = _recording(seed)
+    features = analyse_resting(recording)
+    return record_resting(repo, user_id, day, recording, features, replace=replace)
+
+
+def test_imports_give_the_scores_of_a_full_reprocessing(repo: HRVRepository) -> None:
+    """Days in order, then one in the past, then a replacement.
+
+    cardiolab's own reprocessing, which analyses everything again, finds
+    nothing to change: scores of the next days and training loads included.
+    """
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    start = date(2026, 1, 1)
+    days = [start + timedelta(days=i) for i in range(20)]
+    save_profile(repo, user_id, ProfileValues())
+    activity = repo.save_training_session(user_id, days[15].isoformat(), 60)
+    _import(repo, other, days[5], seed=99)
+    for i, day in enumerate(days):
+        if i != 7:
+            _import(repo, user_id, day, seed=i)
+    before = {f.date: f.score for f in repo.load_features(user_id)}
+
+    _, replaced = _import(repo, user_id, days[7], seed=7)
+    assert not replaced
+    _, replaced = _import(repo, user_id, days[9], seed=1000, replace=True)
+    assert replaced
+
+    after = {f.date: f.score for f in repo.load_features(user_id)}
+    assert len(after) == 20
+    assert before[str(days[6])] == after[str(days[6])]
+    assert before[str(days[15])] != after[str(days[15])]
+    (session,) = repo.load_training_sessions(user_id)
+    assert session["activity_id"] == activity
+    assert session["trimp"] is not None
+    report = reprocess_sessions(repo, user_id, dry_run=True)
+    assert {s.status for s in report.sessions} == {"unchanged"}
+    assert len(report.sessions) == 21
+    assert len(repo.load_features(other)) == 1
+
+
+def test_second_import_of_a_day_changes_nothing(repo: HRVRepository) -> None:
+    """Without confirmation, results and RR intervals stay the first ones."""
+    user_id, day = str(uuid.uuid4()), date(2026, 1, 1)
+    first, _ = _import(repo, user_id, day, seed=1)
+    rr = repo.load_raw_session(user_id, day.isoformat(), "resting").intervals
+
+    with pytest.raises(MeasurementExistsError) as caught:
+        _import(repo, user_id, day, seed=2)
+
+    assert caught.value.existing == first
+    assert repo.load_features(user_id) == [first]
+    kept = repo.load_raw_session(user_id, day.isoformat(), "resting").intervals
+    assert list(kept) == list(rr)
+    (raw,) = repo.list_raw_sessions(user_id)
+    assert raw["source_file"] is None
+
+
+def test_user_lock_makes_the_second_request_wait() -> None:
+    """Same user: one at a time. Another user is not blocked."""
+
+    def connect():
+        return psycopg2.connect(
+            host=os.environ["DB_HOST_TEST"],
+            dbname=os.environ["DB_NAME_TEST"],
+            user=os.environ["DB_USER_TEST"],
+            password=os.environ["DB_PASSWORD_TEST"],
+            port=int(os.environ.get("DB_PORT_TEST", "5432")),
+        )
+
+    user_id = str(uuid.uuid4())
+    first, second, third = connect(), connect(), connect()
+    entered = threading.Event()
+
+    def wait_for_lock() -> None:
+        with db.user_lock(second, user_id):
+            entered.set()
+
+    thread = threading.Thread(target=wait_for_lock)
+    try:
+        with db.user_lock(first, user_id):
+            thread.start()
+            with db.user_lock(third, str(uuid.uuid4())):
+                pass
+            assert not entered.wait(0.5)
+        assert entered.wait(5)
+    finally:
+        thread.join(5)
+        for conn in (first, second, third):
+            conn.close()
