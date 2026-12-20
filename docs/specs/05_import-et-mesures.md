@@ -24,7 +24,7 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 | Règle | Description | Vérifiée par |
 |---|---|---|
 | **IMP-01** | Il faut un compte approuvé et la fonctionnalité `import.polar` ouverte pour ce compte. | auto, manuel |
-| **IMP-02** | L'import exige l'accord sur les données de santé. L'aperçu ne l'exige pas, car il n'enregistre rien. | auto, manuel |
+| **IMP-02** | L'import exige les trois accords obligatoires ([ACC-08](02_accords-et-donnees.md#accords)). L'aperçu ne les exige pas, car il n'enregistre rien. | auto, manuel |
 | **IMP-03** | Une mesure est toujours enregistrée pour l'utilisateur connecté, jamais pour un autre. | auto |
 
 ### Fichier

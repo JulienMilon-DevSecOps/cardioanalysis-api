@@ -1,6 +1,6 @@
 # 02 — Accords et données personnelles
 
-> Version : 0.3.0. Tests manuels : [02](../tests-manuels/02_accords-et-donnees.md).
+> Version : 0.3.0, complétée en 0.4.0 (ACC-08). Tests manuels : [02](../tests-manuels/02_accords-et-donnees.md).
 
 ## Besoin
 
@@ -37,7 +37,7 @@ les relire et les retirer. Elle doit aussi pouvoir tout effacer, seule et à tou
 | **ACC-05** | Un accord obligatoire ne se retire pas seul : il faut supprimer son compte. | auto, manuel |
 | **ACC-06** | Répéter la même réponse n'ajoute rien. | auto, manuel |
 | **ACC-07** | Tous les comptes peuvent relire leurs accords. Seuls les comptes en attente ou approuvés peuvent les changer. | auto |
-| **ACC-08** | Aucune donnée de santé n'est enregistrée sans l'accord `health_data`. Un accord donné à une version précédente reste suffisant. | auto, manuel |
+| **ACC-08** | Aucune donnée de santé n'est enregistrée sans les trois accords obligatoires. Un accord donné à une version précédente reste suffisant. | auto, manuel |
 
 ### Suppression du compte
 
@@ -58,7 +58,7 @@ les relire et les retirer. Elle doit aussi pouvoir tout effacer, seule et à tou
 | Version qui n'est pas en vigueur | 422 | `consent_version_mismatch` | ACC-02 |
 | Retrait d'un accord obligatoire | 409 | `use_account_deletion` | ACC-05 |
 | Compte refusé ou suspendu | 403 | `account_rejected`, `account_suspended` | ACC-07 |
-| Accord manquant pour enregistrer | 403 | `consent_required` | ACC-08 |
+| Accord obligatoire manquant pour enregistrer : `consent_type` indique le premier | 403 | `consent_required` | ACC-08 |
 | Suppression du dernier administrateur | 409 | `last_admin` | ACC-13 |
 | Données effacées, mais pas l'utilisateur Keycloak | 502 | `auth_deletion_failed` | ACC-11 |
 | Suppression non configurée | 503 | `auth_admin_unavailable` | ACC-15 |
@@ -67,7 +67,6 @@ les relire et les retirer. Elle doit aussi pouvoir tout effacer, seule et à tou
 ## Hors périmètre
 
 - Textes des documents : ils sont sur le site.
-- Vérifier `age_18` et `terms` avant d'utiliser le service : l'API ne le fait pas. Elle
-  enregistre les réponses et n'exige que `health_data`.
+- Vérifier l'âge réel : la personne déclare avoir 18 ans ou plus.
 - Exporter ses données : à venir.
 - Copies de sauvegarde de la base : une donnée effacée y reste jusqu'à leur expiration.

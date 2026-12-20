@@ -203,7 +203,7 @@ The e-mail is never copied into the database. After the first call, Keycloak is 
   - `cardioanalysis-admin`: service account with the `manage-users` role and the `kc-admin-api` scope;
   - for manual tests, a public client that allows direct grants.
 
-The maintainer's stack (Docker Compose and a versioned realm) lives in a private infrastructure repository. The tests expect it next to this one; set its path with `IDENTITY_DIR` (see [Configuration](#configuration)).
+Bring your own Docker Compose stack: the maintainer's one is private. Set the folder of its compose file with `IDENTITY_DIR` (see [Configuration](#configuration)) and the tests start and stop it. What it must contain is listed in [docs/tests-manuels/00_preparation.md](docs/tests-manuels/00_preparation.md) (in French).
 
 ### Install and run
 
@@ -256,7 +256,7 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `WAITLIST_RETENTION_DAYS` | Days after which a waiting-list address never notified is deleted | `365` |
 | `WAITLIST_MAX_ENTRIES` | Maximum size of the waiting list; past it, new addresses are not added (same answer) | `10000` |
 | `ENV_FILE` | Env file to load instead of `.env` | `.env` |
-| `IDENTITY_DIR`, `IDENTITY_ENV_FILE` | Local Docker Compose stack (Postgres + Keycloak) that the tests start. The folder is relative to the project root; the env file is relative to that folder | `../cardioanalysis-supabase-local-nas/identity`, `.env` |
+| `IDENTITY_DIR`, `IDENTITY_ENV_FILE` | Local Docker Compose stack (Postgres + Keycloak) that the tests start. The folder is relative to the project root, or absolute; the env file is relative to that folder. Empty folder → nothing is started | `../my-local-stack`, `.env` |
 
 The application version shown by `/health` and OpenAPI is taken from `version` in `pyproject.toml`.
 
@@ -272,7 +272,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | GET    | `/health` | — (public) | Health check and version |
 | GET    | `/v1/me` | any | The user (`id`, `email`), their account (`status`, `role`, `display_name`, `onboarding_completed`) and [sports profile](#sports-profile). Rejected and suspended accounts get only their status (`profile: null`) |
 | PATCH  | `/v1/me` | approved | Change the display name: `{"display_name": "..."}`, 1–50 characters. E-mail and password are changed in Keycloak |
-| PUT    | `/v1/me/profile` | approved, `health_data` agreed | Create or replace the [sports profile](#sports-profile) → the profile, as in `GET /v1/me` |
+| PUT    | `/v1/me/profile` | approved, required agreements given | Create or replace the [sports profile](#sports-profile) → the profile, as in `GET /v1/me` |
 | POST   | `/v1/me/onboarding/complete` | approved | Record that the user has seen the welcome screens (applies to all devices) → `204` |
 | DELETE | `/v1/me` | any (a valid token is enough) | Delete the account, all its data and the login → `204` (see [Account deletion](#account-deletion)) |
 | GET    | `/v1/me/consents` | any | Current state of every agreement, with the full history (see [Consents](#consents)) |
@@ -295,7 +295,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | `height_cm`, `weight_kg` | 100–250, 25–300, or `null` |
 | `hr_max`, `hr_rest` | Whole numbers, 100–230 and 25–120, or `null`; `hr_rest` lower than `hr_max` |
 
-- **Agreement.** Without the `health_data` agreement the answer is `403 consent_required`, with `consent_type`. The front asks for it, records it with `POST /v1/me/consents`, then sends the request again.
+- **Agreements.** Without one of the three required agreements (`age_18`, `terms`, `health_data`) the answer is `403 consent_required`, with the first missing one in `consent_type`. The front asks for it, records it with `POST /v1/me/consents`, then sends the request again.
 - **Maximum heart rate.** The response adds `hr_max_used`: `hr_max`, or an estimate from the birth year (Tanaka, computed by cardiolab) when it is `null`. The estimate is never stored. `hr_max_source` tells where `hr_max_used` comes from: `provided`, `tanaka`, `field_test`, `observed`, or `null` if unknown. Sending back an unchanged `hr_max` keeps its source.
 - **Locked choices.** Every training session is computed with the main measurement and the load method. They can change while there is no session; then the answer is `409 recalculation_required` and nothing is written.
 
@@ -304,7 +304,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | Method | Endpoint | Access | Description |
 |--------|----------|--------|-------------|
 | POST   | `/v1/imports/preview` | approved, feature `import.polar` | Say what a recording file holds (form field `file`). Nothing is recorded |
-| POST   | `/v1/imports` | approved, feature `import.polar`, `health_data` agreed | Analyse and record a measurement (form fields `file`, `protocol`, `date`, `replace`) → `201`, or `200` if it replaced one |
+| POST   | `/v1/imports` | approved, feature `import.polar`, required agreements given | Analyse and record a measurement (form fields `file`, `protocol`, `date`, `replace`) → `201`, or `200` if it replaced one |
 
 **Preview**
 
@@ -401,7 +401,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Account status not allowed on this route | 403 | `account_pending`, `account_rejected`, `account_suspended` |
 | Not an administrator | 403 | `admin_only` |
 | Feature switched off for this account | 403 | `feature_disabled` |
-| Writing health data without the agreement | 403 | `consent_required` (+ `consent_type`) |
+| Writing health data without one of the required agreements | 403 | `consent_required` (+ `consent_type`) |
 | Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found`, `not_found` (waiting list) |
 | Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
@@ -495,6 +495,7 @@ Agreements are dated and versioned, as proof of consent (GDPR art. 7.1). There a
 Rules:
 - **Append only.** Each change adds a row with `version`, `granted`, `recorded_at` (server time) and `source` (`signup`, `profile` or `reconsent`). A database trigger refuses any update. The current state of a document is its latest row; a document never answered shows `granted: null`.
 - **Version in force.** The `consent_versions` setting (table `app_settings`) gives the current version of each document, and only that version can be agreed to (`422 consent_version_mismatch` otherwise). This way, a page showing an old text cannot record an agreement to it. When a document gets a new version, earlier answers show `up_to_date: false`, and agreeing again is recorded as a `reconsent`.
+- **Needed to record.** Routes that write health data need the three required agreements, whatever their version (`403 consent_required` otherwise). Reading, and deleting the account, never do.
 - **Withdrawal.** `contact` and `newsletter` can be withdrawn at any time. Withdrawing a required agreement answers `409 use_account_deletion`: the service cannot be used without it, so the front offers account deletion instead.
 - **No-ops.** Sending the current state again writes nothing.
 - **Restricted accounts.** Rejected and suspended accounts can read their agreements but not change them.

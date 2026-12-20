@@ -45,7 +45,7 @@ mesures                                      # IMP-08 : rien
 
 ```bash
 importer "$REPOS1" 2026-01-10                # IMP-02 : 403 consent_required
-accord health_data                           # 200
+accords_obligatoires                         # 200, trois fois
 importer "$REPOS1" 2099-01-01                # IMP-13 : 422 future_date
 head -30 "$REPOS1" > "$T/court.txt"
 importer "$T/court.txt" 2026-01-10           # IMP-14 : 422 recording_too_short
@@ -81,7 +81,7 @@ diff "$T/avant" "$T/apres"                   # IMP-20 : aucun changement avant l
 ```bash
 compte_supprimer                             # 204, puis 0 compte restant
 rm -rf "$T"
-api_stop; stack_stop                         # aucun conteneur « identity » dans la liste
+api_stop; stack_stop                         # 0 service encore démarré
 ```
 
 ## Dernier passage
