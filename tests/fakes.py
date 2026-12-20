@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from cardiolab.protocols.resting import HRVFeatures
+
 from app.services.accounts import (
     Account,
     AccountAction,
@@ -680,16 +682,18 @@ class FakeWaitlistRepository:
 
 
 class FakeHRVRepository:
-    """The part of cardiolab's ``HRVRepository`` used for profiles, in memory.
+    """The part of cardiolab's ``HRVRepository`` the API uses, in memory.
 
     ``get_repository`` can be replaced by ``lambda: fake``: the same store is
     reopened by every ``with``.
     """
 
     def __init__(self) -> None:
-        """Start without any profile or training session."""
+        """Start without any profile, training session or measurement."""
         self.profiles: dict[str, dict] = {}
         self.sessions: dict[str, list[dict]] = {}
+        self.features: dict[tuple[str, str], HRVFeatures] = {}
+        self.raw: dict[tuple[str, str, str], dict] = {}
 
     def __enter__(self) -> "FakeHRVRepository":
         """Support ``with get_repository() as repo``."""
@@ -711,3 +715,48 @@ class FakeHRVRepository:
     def save_user_profile(self, user_id: str, **fields: object) -> None:
         """Replace the stored row."""
         self.profiles[user_id] = {"user_id": user_id, **fields}
+
+    def update_training_session(self, activity_id: str, **fields: object) -> bool:
+        """Change fields of a session."""
+        for sessions in self.sessions.values():
+            for session in sessions:
+                if session["activity_id"] == activity_id:
+                    session.update(fields)
+                    return True
+        return False
+
+    def save_raw_session(
+        self, rr, user_id: str, date: str, protocol: str, **fields: object
+    ) -> None:
+        """Replace the RR intervals of a day."""
+        self.raw[(user_id, date, protocol)] = {
+            "date": date,
+            "rr": list(rr.intervals),
+            **fields,
+        }
+
+    def list_raw_sessions(self, user_id: str, protocol: str) -> list[dict]:
+        """Return the stored recordings of a protocol, oldest first."""
+        return [
+            row
+            for (user, _, proto), row in sorted(self.raw.items())
+            if (user, proto) == (user_id, protocol)
+        ]
+
+    def save_features(self, features, user_id: str) -> None:
+        """Replace the results of one or several days."""
+        for item in features if isinstance(features, list) else [features]:
+            self.features[(user_id, item.date)] = replace(item)
+
+    def load_features(self, user_id: str) -> list[HRVFeatures]:
+        """Return copies of the results, oldest first."""
+        return [
+            replace(item)
+            for (user, _), item in sorted(self.features.items())
+            if user == user_id
+        ]
+
+    def load_features_for_date(self, user_id: str, date: str) -> HRVFeatures | None:
+        """Return a copy of the results of a day, or ``None``."""
+        item = self.features.get((user_id, date))
+        return replace(item) if item else None
