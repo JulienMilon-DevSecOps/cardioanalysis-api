@@ -23,14 +23,14 @@ MAX_FILE_BYTES = IMPORT_MAX_SIZE_MB * 1024 * 1024
 FORM_OVERHEAD_BYTES = 64 * 1024
 
 
-def file_too_large() -> HTTPException:
-    """Build the 413 answered for a file over the limit."""
+def file_too_large(max_size_mb: float = IMPORT_MAX_SIZE_MB) -> HTTPException:
+    """Build the 413 answered for a file over the limit (``max_size_mb``)."""
     return HTTPException(
         status_code=status.HTTP_413_CONTENT_TOO_LARGE,
         detail={
             "code": "file_too_large",
-            "message": f"The file is larger than {IMPORT_MAX_SIZE_MB} MB",
-            "max_size_mb": IMPORT_MAX_SIZE_MB,
+            "message": f"The file is larger than {max_size_mb:g} MB",
+            "max_size_mb": max_size_mb,
         },
     )
 

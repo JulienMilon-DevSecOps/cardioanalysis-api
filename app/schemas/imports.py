@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-RecordingFormat = Literal["rr_text", "rr_csv"]
+RecordingFormat = Literal["rr_text", "rr_csv", "garmin_fit"]
 RecordingType = Literal["resting", "orthostatic", "workout", "unknown"]
 QualityGrade = Literal["good", "acceptable", "poor"]
 
@@ -28,6 +28,6 @@ class ImportPreviewResponse(BaseModel):
     date: Date | None = Field(
         description="Day of the recording, `null` when the file does not say it"
     )
-    n_beats: int
+    n_beats: int = Field(description="0 for a FIT workout recorded without RR")
     duration_sec: float
-    quality: RecordingQuality
+    quality: RecordingQuality | None = Field(description="`null` without RR intervals")
