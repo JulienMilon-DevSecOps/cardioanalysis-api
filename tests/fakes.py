@@ -814,3 +814,10 @@ class FakeHRVRepository:
         for day, score in scores.items():
             self.orthostatic[(user_id, day)].readiness_score = score
         return len(scores)
+
+    def delete_measurement(self, user_id: str, protocol: str, date: str) -> bool:
+        """Delete the results and the RR intervals of a day."""
+        results = self.orthostatic if protocol == "orthostatic" else self.features
+        found = results.pop((user_id, date), None)
+        raw = self.raw.pop((user_id, date, protocol), None)
+        return found is not None or raw is not None

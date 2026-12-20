@@ -19,6 +19,8 @@ from app.services.registration import RegistrationSettings
 from tests import tokens
 from tests.fakes import FakeAuthAdmin, FakeMailer, FakeRegistrationRepository
 
+pytest_plugins = ["tests.measurement_fixtures"]
+
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Explicit load (not relying on app.config's own load_dotenv running as an
