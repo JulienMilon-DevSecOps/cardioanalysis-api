@@ -20,7 +20,7 @@ profil() {                                   # <mesure> <méthode> <année|null>
 
 ```bash
 profil resting hrv 1990 75 190 50            # PRF-01 : 403 consent_required
-accord health_data                           # 200
+accords_obligatoires                         # 200, trois fois
 profil resting hrv 1990 75 190 50            # PRF-06 : 200, hr_max_used 190, provided
 profil resting hrv 1990 75 null 50           # PRF-04 : 200, hr_max null, hr_max_used estimé, tanaka
 sql "SELECT coalesce(hr_max::text, 'vide') FROM cardioanalysis.user_profiles WHERE user_id='$TEST_ID'"   # PRF-05 : vide
@@ -51,7 +51,7 @@ profil orthostatic rpe 1990 72 190 50        # PRF-08 : 200, poids 72
 
 ```bash
 compte_supprimer                             # 204, puis 0 compte restant
-api_stop; stack_stop                         # aucun conteneur « identity » dans la liste
+api_stop; stack_stop                         # 0 service encore démarré
 ```
 
 ## Dernier passage

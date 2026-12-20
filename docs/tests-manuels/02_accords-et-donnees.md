@@ -34,10 +34,12 @@ repondre newsletter false "$(sql "SELECT value ->> 'newsletter' FROM cardioanaly
 historique                                   # ACC-01, 06 : 3 lignes, terms une seule fois
 ```
 
-## 2. Accord sur les données de santé
+## 2. Accords obligatoires pour enregistrer
 
 ```bash
-enregistrer                                  # ACC-08 : 403 consent_required
+enregistrer                                  # ACC-08 : 403 consent_required, age_18
+accord age_18                                # 200
+enregistrer                                  # ACC-08 : 403 consent_required, health_data
 accord health_data                           # 200
 enregistrer                                  # ACC-08 : 200
 ```
@@ -46,7 +48,7 @@ enregistrer                                  # ACC-08 : 200
 
 ```bash
 sql "UPDATE cardioanalysis.app_settings SET value = value || '{\"terms\":\"2099-01\",\"health_data\":\"2099-01\"}' WHERE key='consent_versions'"
-appel $ACC | grep -o '"up_to_date":[a-z]*' | sort | uniq -c   # ACC-03 : 1 seul true (newsletter)
+appel $ACC | grep -o '"up_to_date":[a-z]*' | sort | uniq -c   # ACC-03 : 2 true (age_18, newsletter)
 enregistrer                                  # ACC-08 : 200, l'ancien accord suffit
 repondre terms true 2099-01                  # ACC-03 : 200
 historique | tail -1                         # ACC-03 : reconsent
@@ -58,7 +60,7 @@ reglage_remettre consent_versions            # UPDATE 1
 ```bash
 jeton; ID=$TEST_ID
 lignes() { for t in accounts consents user_profiles; do sql "SELECT '$t', count(*) FROM cardioanalysis.$t WHERE user_id='$ID'"; done; }
-lignes                                       # accounts 1, consents 5, user_profiles 1
+lignes                                       # accounts 1, consents 6, user_profiles 1
 appel -X DELETE $API/v1/me                   # ACC-09 : 204
 lignes                                       # ACC-10 : 0 partout
 appel $API/v1/me                             # 403 : le jeton ne recrée pas le compte
@@ -74,7 +76,7 @@ appel_admin -X DELETE $API/v1/admin/accounts/$TEST_ID   # ACC-09 : 204
 ```bash
 reglage_remettre consent_versions            # UPDATE 1
 admin_supprimer                              # 204, puis 0 compte restant
-api_stop; stack_stop                         # aucun conteneur « identity » dans la liste
+api_stop; stack_stop                         # 0 service encore démarré
 ```
 
 ## Dernier passage

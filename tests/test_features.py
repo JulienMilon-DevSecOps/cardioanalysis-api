@@ -21,6 +21,7 @@ from app.dependencies import (
     get_features,
     get_mailer,
     get_registration,
+    require_agreements,
     require_feature,
 )
 from app.main import app
@@ -289,6 +290,36 @@ def test_the_guard_would_see_a_gated_route() -> None:
 
     route = next(r for _, r in _api_routes(test_app.routes) if r.path == "/x")
     assert _feature_keys(route.dependant) == {"readiness"}
+
+
+# Routes that change something other than recorded health data
+_WRITES_WITHOUT_AGREEMENTS = {
+    ("PATCH", "/v1/me"),
+    ("DELETE", "/v1/me"),
+    ("POST", "/v1/me/onboarding/complete"),
+    ("POST", "/v1/me/consents"),
+    ("PUT", "/v1/me/beta-survey"),
+    ("DELETE", "/v1/me/beta-survey"),
+    ("POST", "/v1/imports/preview"),  # records nothing
+    ("POST", "/v1/public/waitlist"),
+}
+
+
+def _depends_on(dependant: Dependant, call: object) -> bool:
+    return any(d.call is call or _depends_on(d, call) for d in dependant.dependencies)
+
+
+def test_routes_writing_health_data_need_the_agreements() -> None:
+    """A new writing route requires the agreements, or is listed above."""
+    unguarded = {
+        (method, path)
+        for path, route in _api_routes(app.routes)
+        for method in route.methods - {"GET", "HEAD", "OPTIONS"}
+        if not path.startswith(_ADMIN_PREFIX)
+        and not _depends_on(route.dependant, require_agreements)
+    }
+
+    assert unguarded == _WRITES_WITHOUT_AGREEMENTS
 
 
 # ── GET /v1/me/features ───────────────────────────────────────────────────────

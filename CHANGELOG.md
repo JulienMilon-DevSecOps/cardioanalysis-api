@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Upgrading from 0.3.0**: apply the cardiolab migrations (`V008` to `V010`); the command is in
 the README, "Database and migrations".
 
+### Changed — Required agreements
+
+* Recording a measurement or the sports profile needs the **three** required agreements
+  (`age_18`, `terms`, `health_data`), no longer `health_data` alone. `403 consent_required` gives
+  the first missing one in `consent_type`. Existing accounts without them must agree first.
+* `require_agreements` replaces `require_consent` (`app/dependencies.py`). A test checks that
+  every route writing health data uses it.
+
+### Changed — Local stack
+
+* **`IDENTITY_DIR` has no default any more**: set it in `.env` to let the tests start your local
+  PostgreSQL and Keycloak. Containers are found by service name, whatever the project name.
+
 ### Added — Documentation
 
 * **`docs/`** (in French): functional specifications with numbered rules, and a manual test page
@@ -19,7 +32,7 @@ the README, "Database and migrations".
 
 * **`POST /v1/imports`**: analyses a recording and stores its results and RR intervals, one
   measurement per day. An existing one is replaced only with `replace=true`
-  (`409 measurement_exists` otherwise). Needs the `health_data` agreement.
+  (`409 measurement_exists` otherwise). Needs the required agreements.
 * The scores of the following days, and the training loads built from them, are recomputed in the
   same transaction, with the same result as cardiolab's full reprocessing.
 * `user_lock` (`app/services/db.py`): one change at a time to a user's health data.
@@ -41,8 +54,7 @@ the README, "Database and migrations".
   (`409 recalculation_required`).
 * **`GET /v1/me`**: the profile gains `load_method`, `hr_max_used` (estimated from the age when no
   HRmax is stored) and `hr_max_source`.
-* **`require_consent`** (`app/dependencies.py`): routes that write health data need the
-  `health_data` agreement (`403 consent_required`).
+* Routes that write health data need agreements (`403 consent_required`), see above.
 
 ### Added — CORS
 

@@ -68,7 +68,7 @@ appel $Q                                     # FCT-13, 14 : response null
 ```bash
 etat import.polar "$ETAT"                    # 200
 compte_supprimer; admin_supprimer            # 204 et 0 compte restant, deux fois
-api_stop; stack_stop                         # aucun conteneur « identity » dans la liste
+api_stop; stack_stop                         # 0 service encore démarré
 ```
 
 ## Dernier passage

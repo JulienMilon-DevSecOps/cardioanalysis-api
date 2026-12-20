@@ -32,7 +32,7 @@ fausser son historique en changeant d'avis.
 
 | Règle | Description | Vérifiée par |
 |---|---|---|
-| **PRF-01** | Il faut un compte approuvé et l'accord sur les données de santé pour enregistrer son profil. | auto, manuel |
+| **PRF-01** | Il faut un compte approuvé et les trois accords obligatoires ([ACC-08](02_accords-et-donnees.md#accords)) pour enregistrer son profil. | auto, manuel |
 | **PRF-02** | Le profil est toujours envoyé en entier. Une information oubliée est refusée, pour ne pas effacer une valeur par erreur. | auto, manuel |
 | **PRF-03** | Une valeur hors des limites du tableau est refusée et rien ne change. | auto, manuel |
 | **PRF-04** | Si la fréquence maximale est vide, elle est estimée à partir de l'année de naissance. Sans année de naissance, il n'y a pas d'estimation. | auto, manuel |

@@ -4,16 +4,29 @@
 
 API=http://localhost:8001
 CT="Content-Type: application/json"
-IDENTITE=${IDENTITY_DIR:-../cardioanalysis-supabase-local-nas/identity}
 JOURNAL_API=${TMPDIR:-/tmp}/cardioanalysis-api.log
 
-_env() { grep -E "^$1=" "$IDENTITE/.env" | cut -d= -f2- | tr -d '"'; }
-_compose() { docker compose -f "$IDENTITE/docker-compose.yml" --env-file "$IDENTITE/.env" "$@"; }
+# Stack locale : IDENTITY_DIR et IDENTITY_ENV_FILE, depuis l'environnement ou le .env du projet
+_lire() { grep -sE "^$1=" "$2" | tail -1 | cut -d= -f2- | tr -d '"'; }
+IDENTITE=${IDENTITY_DIR:-$(_lire IDENTITY_DIR .env)}
+IDENTITE=${IDENTITE/#\~/$HOME}
+IDENTITE_ENV=${IDENTITY_ENV_FILE:-$(_lire IDENTITY_ENV_FILE .env)}
+IDENTITE_ENV=${IDENTITE_ENV:-.env}
+if [ -z "$IDENTITE" ] || [ ! -f "$IDENTITE/$IDENTITE_ENV" ]; then
+  echo "IDENTITY_DIR absent ou incorrect : voir docs/tests-manuels/00_preparation.md" >&2
+  return 1
+fi
+
+_env() { _lire "$1" "$IDENTITE/$IDENTITE_ENV"; }
+_compose() { (cd "$IDENTITE" && docker compose --env-file "$IDENTITE_ENV" "$@"); }
 _json() { python3 -c 'import json, sys; print(json.load(sys.stdin).get(sys.argv[1], ""))' "$1"; }
 
 # stack_start / stack_stop : PostgreSQL, Keycloak et Mailpit
 stack_start() { _compose up -d --wait; }
-stack_stop() { _compose stop; docker ps --format '{{.Names}}'; }
+stack_stop() {
+  _compose stop
+  echo "Services encore démarrés : $(_compose ps --services --status running | grep -c .)"
+}
 
 # api_start / api_stop : API sur le port 8001, avec le .env du projet.
 # Les e-mails vont toujours dans Mailpit, quel que soit le .env : rien ne part à l'extérieur.
@@ -127,6 +140,9 @@ fonctionnalite() {
        VALUES ('$TEST_ID', '$1', $2)
        ON CONFLICT (user_id, feature_key) DO UPDATE SET enabled = EXCLUDED.enabled"
 }
+
+# accords_obligatoires : donne les trois accords exigés pour enregistrer une donnée de santé
+accords_obligatoires() { accord age_18; accord terms; accord health_data; }
 
 # accord <type> : donne un accord, dans sa version en vigueur
 accord() {

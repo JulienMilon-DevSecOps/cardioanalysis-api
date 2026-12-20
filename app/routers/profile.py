@@ -10,10 +10,9 @@ from typing import Annotated
 import psycopg2
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.dependencies import require_consent
+from app.dependencies import require_agreements
 from app.schemas.profile import ProfileRequest, UserProfileResponse
 from app.services.accounts import Account
-from app.services.consents import ConsentType
 from app.services.db import get_repository
 from app.services.profile import (
     Profile,
@@ -36,11 +35,11 @@ def profile_response(profile: Profile) -> UserProfileResponse:
 @router.put("")
 def replace_profile(
     body: ProfileRequest,
-    account: Annotated[Account, Depends(require_consent(ConsentType.HEALTH_DATA))],
+    account: Annotated[Account, Depends(require_agreements)],
 ) -> UserProfileResponse:
     """Create or replace the sports profile (approved accounts).
 
-    Needs the ``health_data`` agreement: 403 ``consent_required`` otherwise.
+    Needs the three required agreements: 403 ``consent_required`` otherwise.
     Every field is required, ``null`` is accepted for physical data.
 
     The main measurement and the load method can change while the user has no

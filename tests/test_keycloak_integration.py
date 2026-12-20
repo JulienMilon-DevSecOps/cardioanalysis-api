@@ -1,4 +1,4 @@
-"""End-to-end tests against the real Keycloak of the identity/ stack.
+"""End-to-end tests against the real Keycloak of the local stack.
 
 Deselected by default (Keycloak uses ~600 MB of RAM): run them with
 ``uv run pytest -m keycloak``; ``tests/conftest.py`` then starts Postgres and
@@ -7,7 +7,7 @@ answer, or when the dev client (password grant) is disabled.
 
 Each test creates a throwaway user through the ``cardioanalysis-admin``
 service account, gets real tokens for it, and deletes it afterwards. Secrets
-are read from ``identity/.env``, never copied into this project's ``.env``.
+are read from the stack's ``.env``, never copied into this project's ``.env``.
 Accounts come from an in-memory fake: only token verification is tested here.
 """
 
@@ -101,7 +101,7 @@ def keycloak(identity_env: dict) -> dict[str, str]:
     admin_secret = identity_env.get("KC_ADMIN_CLIENT_SECRET")
     if not base or not admin_secret:
         pytest.skip(
-            "identity/.env absent ou incomplet (KC_HOSTNAME, KC_ADMIN_CLIENT_SECRET)"
+            "IDENTITY_DIR absent, ou .env de la stack incomplet (KC_HOSTNAME, KC_ADMIN_CLIENT_SECRET)"
         )
     if (identity_env.get("KC_DEV_CLIENT_ENABLED") or "").lower() != "true":
         pytest.skip("client cardioanalysis-dev désactivé (KC_DEV_CLIENT_ENABLED)")

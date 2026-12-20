@@ -23,10 +23,12 @@ from app.routers import profile as profile_router
 from app.schemas import profile as schemas
 from app.services.accounts import AccountStatus
 from app.services.consents import (
+    REQUIRED_CONSENTS,
     ConsentRecord,
     ConsentSource,
     ConsentType,
     has_agreed,
+    missing_agreement,
 )
 from app.services.profile import (
     Profile,
@@ -65,6 +67,11 @@ def _consent(
     return ConsentRecord(
         consent_type, version, granted, ConsentSource.PROFILE, datetime.now(UTC)
     )
+
+
+def _agreements(**changes) -> list[ConsentRecord]:
+    """Return the three required agreements."""
+    return [_consent(consent_type=t, **changes) for t in sorted(REQUIRED_CONSENTS)]
 
 
 # ── Rules ─────────────────────────────────────────────────────────────────────
@@ -134,6 +141,18 @@ def test_has_agreed_reads_the_latest_answer() -> None:
     assert not has_agreed([terms], health)
 
 
+def test_missing_agreement() -> None:
+    """First missing one in a fixed order; old versions and optional ones are ignored."""
+    optional = _consent(consent_type=ConsentType.NEWSLETTER)
+    age = _consent(consent_type=ConsentType.AGE_18)
+    terms = _consent(consent_type=ConsentType.TERMS)
+
+    assert missing_agreement([]) == ConsentType.AGE_18
+    assert missing_agreement([optional, age]) == ConsentType.TERMS
+    assert missing_agreement([age, terms]) == ConsentType.HEALTH_DATA
+    assert missing_agreement(_agreements(version="2025-01")) is None
+
+
 def test_schema_values_are_those_of_cardiolab() -> None:
     """A value added in cardiolab must be added to the API too."""
     assert set(get_args(schemas.LoadMethod)) == set(LOAD_METHODS)
@@ -185,7 +204,7 @@ def user_id(
     """Return an approved user who agreed to the use of health data."""
     uid = str(uuid.uuid4())
     accounts.accounts[uid] = make_account(uid)
-    consents.rows[uid] = [_consent()]
+    consents.rows[uid] = _agreements()
     return uid
 
 
@@ -343,25 +362,32 @@ class TestAccess:
         """Authentication comes first."""
         assert client.put(_URL, json=_BODY).status_code == 401
 
-    @pytest.mark.parametrize(
-        "rows", [[], [_consent(granted=False), _consent()]], ids=["never", "withdrawn"]
-    )
+    @pytest.mark.parametrize("missing", sorted(REQUIRED_CONSENTS))
+    @pytest.mark.parametrize("withdrawn", [False, True], ids=["never", "withdrawn"])
     def test_consent_required(
         self,
         client: TestClient,
         user_id: str,
         consents: FakeConsentRepository,
         repo: FakeHRVRepository,
-        rows: list[ConsentRecord],
+        missing: ConsentType,
+        *,
+        withdrawn: bool,
     ) -> None:
-        """Without the agreement nothing is written; the answer says which one."""
-        consents.rows[user_id] = rows
+        """Without one of the agreements nothing is written; the answer says which one."""
+        if withdrawn:
+            refusal = _consent(consent_type=missing, granted=False)
+            consents.rows[user_id] = [refusal, *_agreements()]
+        else:
+            consents.rows[user_id] = [
+                r for r in _agreements() if r.consent_type != missing
+            ]
 
         response = client.put(_URL, json=_BODY, headers=auth_headers(user_id))
 
         assert response.status_code == 403
         assert response.json()["detail"]["code"] == "consent_required"
-        assert response.json()["detail"]["consent_type"] == "health_data"
+        assert response.json()["detail"]["consent_type"] == missing
         assert repo.profiles == {}
 
     def test_account_status_checked_first(

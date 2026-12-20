@@ -97,7 +97,7 @@ def registration() -> Iterator[FakeRegistrationRepository]:
     app.dependency_overrides.pop(get_registration, None)
 
 
-# ── Local stack identity/ (Postgres + Keycloak), started on demand ─────────────
+# ── Local stack (Postgres + Keycloak), started on demand ───────────────────────
 # Docker is only touched when a collected test needs it, and a service is only
 # stopped again if this very session started it: the stack stays off (no
 # CPU/RAM usage) the rest of the time. `stop`/`start`, never `down`: restarts
@@ -107,52 +107,48 @@ def registration() -> Iterator[FakeRegistrationRepository]:
 #   tests marked "keycloak"    → Postgres + Keycloak (only with `pytest -m keycloak`,
 #                                 deselected by default in pyproject.toml)
 #
-# Stack location: the private sibling repository cardioanalysis-supabase-local-nas
-# by default. IDENTITY_DIR is relative to the project root (or absolute),
-# IDENTITY_ENV_FILE relative to IDENTITY_DIR.
+# Stack location: IDENTITY_DIR, the folder of its Docker Compose file, relative to
+# the project root (or absolute); IDENTITY_ENV_FILE is relative to IDENTITY_DIR.
+# Without IDENTITY_DIR nothing is started: the databases must already be running.
+# Expected service names: "postgres" and "keycloak".
+_identity_dir = os.getenv("IDENTITY_DIR")
 IDENTITY_DIR = (
-    _PROJECT_ROOT
-    / Path(
-        os.getenv("IDENTITY_DIR", "../cardioanalysis-supabase-local-nas/identity")
-    ).expanduser()
-).resolve()
+    (_PROJECT_ROOT / Path(_identity_dir).expanduser()).resolve()
+    if _identity_dir
+    else None
+)
 _IDENTITY_ENV_FILE = os.getenv("IDENTITY_ENV_FILE", ".env")
-_COMPOSE_CMD = [
-    "docker",
-    "compose",
-    "-f",
-    "docker-compose.yml",
-    "--env-file",
-    _IDENTITY_ENV_FILE,
-]
-_CONTAINERS = {"postgres": "identity-postgres-1", "keycloak": "identity-keycloak-1"}
+_COMPOSE_CMD = ["docker", "compose", "--env-file", _IDENTITY_ENV_FILE]
 # Services that this session started (and stops again at the end): a service
 # already running before pytest (e.g. started by hand) is left as it was.
 _services_we_started: list[str] = []
 
 
+def pytest_report_header() -> str | None:
+    """Say why the local stack is not started."""
+    if os.getenv("CI") or IDENTITY_DIR:
+        return None
+    return "IDENTITY_DIR not set: the local Postgres / Keycloak stack is not started"
+
+
 @pytest.fixture(scope="session")
 def identity_env() -> dict[str, str | None]:
-    """Variables of the identity/ stack's .env (empty if absent), for keycloak tests."""
+    """Variables of the local stack's .env (empty if absent), for keycloak tests."""
+    if IDENTITY_DIR is None:
+        return {}
     return dotenv_values(IDENTITY_DIR / _IDENTITY_ENV_FILE)
 
 
-def _running_services(services: list[str]) -> set[str]:
-    """Return those of ``services`` whose container is currently running."""
-    running: set[str] = set()
-    for service in services:
-        try:
-            result = subprocess.run(  # noqa: S603 — fixed container names
-                ["docker", "inspect", "-f", "{{.State.Running}}", _CONTAINERS[service]],  # noqa: S607
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            return set()
-        if result.returncode == 0 and result.stdout.strip() == "true":
-            running.add(service)
-    return running
+def _running_services() -> set[str]:
+    """Return the services of the stack that are currently running."""
+    result = subprocess.run(  # noqa: S603
+        [*_COMPOSE_CMD, "ps", "--services", "--status", "running"],
+        cwd=IDENTITY_DIR,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return set(result.stdout.split())
 
 
 def _wait_until_postgres_accepts_connections(timeout: float = 30.0) -> None:
@@ -179,9 +175,9 @@ def _wait_until_postgres_accepts_connections(timeout: float = 30.0) -> None:
 
 
 def pytest_collection_finish(session: pytest.Session) -> None:
-    """Start the services of identity/ that the collected tests need."""
+    """Start the services of the local stack that the collected tests need."""
     # En CI, la base est fournie par le service postgres de la pipeline
-    if os.getenv("CI"):
+    if os.getenv("CI") or IDENTITY_DIR is None:
         return
     needed: list[str] = []
     has_integration = any(
@@ -191,24 +187,27 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         needed = ["postgres"]
     if any(item.get_closest_marker("keycloak") for item in session.items):
         needed = ["postgres", "keycloak"]
-    missing = [s for s in needed if s not in _running_services(needed)]
-    if not missing:
+    if not needed:
         return
     try:
+        running = _running_services()
+        missing = [s for s in needed if s not in running]
+        if not missing:
+            return
         subprocess.run(  # noqa: S603
             [*_COMPOSE_CMD, "up", "-d", "--wait", "--wait-timeout", "300", *missing],
             cwd=IDENTITY_DIR,
             check=False,
         )
     except FileNotFoundError:
-        return  # Docker not available — the tests' own skipif/connection error will explain why.
+        return  # Docker or the folder is missing — the tests' own skipif/connection error will explain why.
     _services_we_started.extend(missing)
     if has_integration and "postgres" in missing:
         _wait_until_postgres_accepts_connections()
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:  # noqa: ARG001
-    """Stop the services of identity/ that this session started."""
+    """Stop the services of the local stack that this session started."""
     if _services_we_started:
         subprocess.run(  # noqa: S603
             [*_COMPOSE_CMD, "stop", *_services_we_started],
