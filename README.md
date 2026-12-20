@@ -260,6 +260,20 @@ Settings are environment variables. They are read from `.env` at the project roo
 
 The application version shown by `/health` and OpenAPI is taken from `version` in `pyproject.toml`.
 
+### Server logs
+
+uvicorn writes one line per request, with its time, method, route and status:
+
+```
+2026-12-21 08:14:03,512 INFO:     "POST /v1/imports HTTP/1.1" 201 Created
+2026-12-21 08:15:40,027 INFO:     "DELETE /v1/measurements/{protocol}/{day} HTTP/1.1" 204 No Content
+```
+
+- **No client address.** It is replaced by `-` for every request.
+- **No value from the URL.** The path is replaced by its route template: no user id, no measurement date. A query string becomes `?…`, and a path that matches no route becomes `(unknown route)`.
+- **No health data.** Form fields and file contents are never logged, and cardiolab's warnings, which quote values of the recording, are silenced.
+- **Reverse proxy.** A proxy in front of the API keeps its own access logs: configure it with the same rule (no address, no path values).
+
 
 ## API reference
 
@@ -367,6 +381,43 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Change of position.** Found by cardiolab: the heart rate rises by at least 10 bpm and stays higher. Without it, or with a lying or standing phase under 4 minutes: `422 phases_not_detected`.
 - **Two scores.** `score` is the readiness, from the lying phase compared with the previous tests. `standing_score` is the response to standing and depends on no other day.
 - **Reference.** `hr_rise.level` is `low`, `usual` or `high`, with its limits. It is not a diagnosis: the front explains it, and no medical interpretation is returned.
+
+### Measurements
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| GET    | `/v1/measurements` | approved | The user's measurements, most recent first (query `protocol`, `from`, `to`, `limit`, `offset`) |
+| GET    | `/v1/measurements/{protocol}/{day}` | approved | One measurement with every computed value |
+| DELETE | `/v1/measurements/{protocol}/{day}` | approved | Delete a measurement and its RR intervals → `204` |
+
+**List**
+
+```json
+{
+  "items": [
+    {"protocol": "resting", "date": "2026-12-19", "score": 62.4, "rmssd": 41.5, "mean_hr": 66.6, "duration_sec": 297.2, "quality": {"grade": "good", "artifact_pct": 0.0}}
+  ],
+  "total": 42,
+  "limit": 30,
+  "offset": 0
+}
+```
+
+- **Items.** The same summary as the import, for resting measurements and orthostatic tests. On the same day, the resting measurement comes first.
+- **Filters.** `protocol` is `resting` or `orthostatic`; `from` and `to` (`YYYY-MM-DD`) are both included. `from` after `to` → `422 invalid_period`.
+- **Pages.** `limit` is 30 by default, 100 at most; `total` counts every measurement found by the filters.
+
+**Detail**: the summary, plus `spectral_method` and `metrics`, the 19 values computed by cardiolab: `rmssd`, `ln_rmssd`, `sdnn`, `pnn50`, `mean_hr`, `vlf`, `lf`, `hf`, `lf_hf`, `hf_pct`, `lf_nu`, `hf_nu`, `hf_hr`, `sd1`, `sd2`, `sd_ratio`, `dfa_alpha1`, `apen`, `sampen`. Their units are in the OpenAPI schema (`HrvMetrics`); a value that cannot be computed is `null`. An orthostatic test has `metrics` in `supine` and `standing`, and `changes` between the two:
+
+```json
+{
+  "changes": {"delta_rmssd": 34.3, "hf_response_pct": -97.3, "hf_hr_pct_change": 97.9, "lf_hr_pct_change": -99.1, "lf_hf_ratio_change": 0.42}
+}
+```
+
+- **Rights.** An approved account is enough: no agreement and no feature. A user can see and delete their data while the import is closed. Another user's measurement answers `404 measurement_not_found`, as one that does not exist.
+- **Deletion.** Definitive, RR intervals included; the front asks for confirmation. The scores of the following days of the same protocol are recomputed, and so are the training loads built from them. The load of the deleted day is cleared (`trimp = null`) until a new measurement of that day is imported. Deleting again answers `404`.
+- **Not in the admin journal.** Imports and deletions by a user of their own data are not recorded in the audit journal: together, they would form the user's measurement history.
 
 ### Administration
 

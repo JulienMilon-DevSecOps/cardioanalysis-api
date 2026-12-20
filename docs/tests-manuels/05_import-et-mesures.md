@@ -97,6 +97,33 @@ diff "$T/tests-avant" "$T/tests-apres"       # IMP-20 : le 18 change ; ensuite, 
 mesures | diff "$T/avant" -                  # IMP-28 : aucune différence
 ```
 
+## 6. Liste, détail et suppression
+
+```bash
+jeton
+liste() { appel "$API/v1/measurements?$1" "${@:2}"; }
+liste | grep -o '"total":[0-9]*'             # IMP-35 : 24 (13 au repos, 11 tests)
+liste "protocol=orthostatic&from=2026-01-16&to=2026-01-17" | grep -o '"date":"[0-9-]*"'   # IMP-35 : le 17, puis le 16
+liste "limit=2&offset=1" | grep -o '"date":"[0-9-]*"\|"total":[0-9]*'   # IMP-35, 36 : le 24 et le 23, total 24
+liste "limit=101" -o /dev/null               # IMP-36 : 422
+liste "from=2026-02-01&to=2026-01-01"        # IMP-35 : 422 invalid_period
+appel $API/v1/measurements/resting/2026-01-15 | grep -o '"spectral_method":"[a-z]*"\|"sampen":[0-9.]*'   # IMP-38 : lomb, une valeur
+appel $API/v1/measurements/orthostatic/2026-01-15 | grep -o '"metrics"\|"changes"\|"interpretation"' | sort | uniq -c   # IMP-38 : 2 metrics, 1 changes, aucune interpretation
+mesures > "$T/avant"
+appel -X DELETE $API/v1/measurements/resting/2026-01-15   # IMP-39 : 204
+mesures | diff "$T/avant" -                  # IMP-40 : le 15 disparaît, des scores changés ensuite, aucun avant
+sql "SELECT count(*) FROM cardioanalysis.hrv_raw_sessions WHERE user_id='$TEST_ID' AND session_date='2026-01-15' AND protocol='resting'"   # IMP-39 : 0
+tests_ortho | grep -c 2026-01-15             # IMP-39 : 1, le test du même jour reste
+appel -X DELETE $API/v1/measurements/resting/2026-01-15   # IMP-41 : 404 measurement_not_found
+fonctionnalite import.polar false
+liste "" -o /dev/null                        # IMP-33 : 200, l'import fermé
+fonctionnalite import.polar true
+sql "SELECT count(*) FROM cardioanalysis.audit_log WHERE actor_id='$TEST_ID'"   # ACC-17 : 0
+grep -c 'HTTP/1.1"' "$JOURNAL_API"           # ACC-16 : une ligne par requête, une soixantaine
+grep 'HTTP/1.1"' "$JOURNAL_API" | grep -c "127.0.0.1\|$TEST_ID\|2026-01-"   # ACC-16 : 0, ni adresse, ni identifiant, ni date de mesure
+grep measurements "$JOURNAL_API" | tail -2   # ACC-16 : heure, "DELETE /v1/measurements/{protocol}/{day} HTTP/1.1" 404 Not Found, puis "GET /v1/measurements HTTP/1.1" 200 OK
+```
+
 ## Nettoyer et arrêter
 
 ```bash

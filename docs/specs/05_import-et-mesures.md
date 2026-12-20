@@ -16,6 +16,7 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 4. Le site envoie à nouveau le fichier, pour l'**import**.
 5. Si une mesure existe déjà ce jour-là, le site montre l'ancienne et demande confirmation.
 6. Le sportif voit son résultat.
+7. Plus tard, il retrouve ses mesures dans une liste, en ouvre une, ou la supprime.
 
 ## Règles
 
@@ -84,6 +85,20 @@ arrêter l'enregistrement.
 | **IMP-23** | L'import réussit en entier ou ne change rien. | auto |
 | **IMP-24** | Deux imports du même sportif passent l'un après l'autre. | auto |
 
+### Consulter et supprimer
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **IMP-33** | Il faut un compte approuvé. Aucun accord ni aucune fonctionnalité n'est demandé : retrouver et supprimer ses données reste possible quand l'import est fermé. | auto |
+| **IMP-34** | Une mesure est désignée par son type et sa date. Celle d'un autre utilisateur est introuvable, exactement comme une mesure qui n'existe pas. | auto |
+| **IMP-35** | La liste montre les mesures au repos et les tests orthostatiques, la plus récente d'abord. Elle se filtre par type et par période, et indique le nombre total de mesures trouvées. | auto, manuel |
+| **IMP-36** | La liste est découpée en pages de 30 mesures par défaut, 100 au plus. | auto |
+| **IMP-37** | Chaque mesure de la liste a le même résumé qu'à l'import. | auto |
+| **IMP-38** | Le détail ajoute toutes les valeurs calculées : variabilité, spectre, nuage de Poincaré, complexité. Pour un test orthostatique, celles des phases allongée et debout, et les variations entre les deux. Chaque valeur a son unité. | auto, manuel |
+| **IMP-39** | Supprimer une mesure efface aussi ses intervalles RR. La suppression est définitive : le site demande confirmation avant. | auto, manuel |
+| **IMP-40** | Après une suppression, les scores de forme des jours suivants sont recalculés, pour le même type de mesure. La charge d'entraînement du jour, si elle dépendait de ce score, est effacée, comme le fait cardiolab : elle attend une nouvelle mesure. | auto |
+| **IMP-41** | Supprimer une mesure qui n'existe plus répond qu'elle est introuvable et ne change rien. | auto, manuel |
+
 ## Refus
 
 Le site choisit son message d'après le code, jamais d'après le texte de l'API.
@@ -103,12 +118,18 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 | Signal inexploitable | 422 | `unusable_signal` | IMP-15 |
 | Date à venir | 422 | `future_date` | IMP-13 |
 | Jour déjà pris | 409 | `measurement_exists` | IMP-16 |
+| Mesure introuvable, ou d'un autre utilisateur | 404 | `measurement_not_found` | IMP-34, IMP-41 |
+| Période à l'envers (début après fin) | 422 | `invalid_period` | IMP-35 |
+| Filtre ou page hors limites | 422 | — | IMP-35, IMP-36 |
 
 ## Hors périmètre
 
 - Fichiers Garmin et HRV4Training : prévus dans la version 0.4.0.
 - Test orthostatique en deux fichiers, un par position.
 - Historique et comparaison des tests orthostatiques : version 0.8.0.
-- Consulter et supprimer une mesure : prévu dans la version 0.4.0.
+- Points des graphiques d'une mesure : prévu dans la version 0.4.0.
+- Export des mesures : version 0.5.0.
+- Autres protocoles (cohérence, récupération…) : version 0.8.0.
+- Heure de la mesure : la base ne garde que la date.
 - Séances d'entraînement : version 0.6.0.
 - Apple Santé : reporté.

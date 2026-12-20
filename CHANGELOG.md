@@ -33,6 +33,25 @@ the README, "Database and migrations".
   tests, and the training loads when the test is the main measurement, are recomputed.
 * The response is one schema per protocol, told apart by `protocol`.
 
+### Added — Measurements: list, detail and deletion
+
+* **`GET /v1/measurements`**: resting measurements and orthostatic tests, most recent first, with
+  the summary of the import. Filters `protocol`, `from`, `to`; pages `limit` (30, at most 100) and
+  `offset`; `total`. `422 invalid_period` when `from` is after `to`.
+* **`GET /v1/measurements/{protocol}/{day}`**: the summary plus every computed value with its
+  unit, for each phase of an orthostatic test, and the changes between the phases.
+* **`DELETE /v1/measurements/{protocol}/{day}`**: deletes the results and the RR intervals →
+  `204`. The following scores and their training loads are recomputed; the load of the deleted
+  day is cleared until a new measurement of that day.
+* Approved account only: no agreement or feature needed. Another user's measurement answers
+  `404 measurement_not_found`.
+* A user's imports and deletions are not recorded in the admin journal (test).
+
+### Security — Server logs
+
+* uvicorn's access lines keep the time, method, route template and status, but no client address
+  and no value from the URL (user ids, measurement dates, query strings) (`app/access_log.py`).
+
 ### Fixed — Logs
 
 * cardiolab's physiological warnings, which quote values of the recording, are no longer written

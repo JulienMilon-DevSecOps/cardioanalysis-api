@@ -28,6 +28,8 @@ from app.services import db
 from app.services.measurements import (
     MeasurementExistsError,
     analyse_recording,
+    delete_measurement,
+    list_measurements,
     record_measurement,
 )
 from app.services.profile import (
@@ -277,6 +279,48 @@ def test_orthostatic_imports_give_the_scores_of_a_full_reprocessing(
     report = reprocess_sessions(repo, user_id, dry_run=True)
     assert {s.status for s in report.sessions} == {"unchanged"}
     assert len(report.sessions) == 25
+
+
+@pytest.mark.parametrize("protocol", ["resting", "orthostatic"])
+def test_deletion_gives_the_scores_of_a_full_reprocessing(
+    repo: HRVRepository, protocol: str
+) -> None:
+    """One day deleted: its RR go, the next scores and the loads are recomputed.
+
+    The other protocol of that day and the other user are not touched.
+    """
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(12)]
+    gone = days[5].isoformat()
+    save_profile(repo, user_id, ProfileValues(primary_protocol=protocol))
+    repo.save_training_session(user_id, gone, 60)
+    repo.save_training_session(user_id, days[9].isoformat(), 60)
+    for i, day in enumerate(days):
+        _import(repo, user_id, day, seed=i, protocol=protocol)
+    second = "resting" if protocol == "orthostatic" else "orthostatic"
+    _import(repo, user_id, days[5], seed=50, protocol=second)
+    _import(repo, other, days[5], seed=99, protocol=protocol)
+    before = list_measurements(repo, user_id, protocol)
+    kept = repr(list_measurements(repo, user_id, second))
+
+    assert delete_measurement(repo, user_id, protocol, days[5])
+    assert not delete_measurement(repo, user_id, protocol, days[5])
+
+    after = list_measurements(repo, user_id, protocol)
+    assert len(after) == 11
+    assert gone not in {measurement.date for _, measurement in after}
+    assert repr(after[-5:]) == repr(before[-5:])  # the days before
+    assert repo.load_raw_session(user_id, gone, protocol) is None
+    assert repr(list_measurements(repo, user_id, second)) == kept
+    assert len(list_measurements(repo, other)) == 1
+    loads = {s["date"]: s["trimp"] for s in repo.load_training_sessions(user_id)}
+    assert loads[gone] is None
+    assert loads[days[9].isoformat()] is not None
+    report = reprocess_sessions(repo, user_id, dry_run=True)
+    # "pending": the load of the deleted day, already cleared (nothing to write)
+    pending = [s for s in report.sessions if s.status == "pending"]
+    assert [(s.date, s.changed_fields) for s in pending] == [(gone, [])]
+    assert {s.status for s in report.sessions} == {"unchanged", "pending"}
 
 
 @pytest.mark.parametrize("protocol", ["resting", "orthostatic"])

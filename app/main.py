@@ -9,6 +9,7 @@ import time
 
 from fastapi import FastAPI, Request
 
+from app import access_log
 from app.config import APP_VERSION, CORS_ALLOWED_ORIGINS
 from app.cors import allow_origins, parse_origins
 from app.routers import (
@@ -22,6 +23,7 @@ from app.routers import (
     features_router,
     health_router,
     imports_router,
+    measurements_router,
     profile_router,
     public_registration_router,
     public_waitlist_router,
@@ -83,6 +85,7 @@ app.include_router(health_router)
 app.include_router(auth_router, prefix=API_V1_PREFIX)
 app.include_router(profile_router, prefix=API_V1_PREFIX)
 app.include_router(imports_router, prefix=API_V1_PREFIX)
+app.include_router(measurements_router, prefix=API_V1_PREFIX)
 app.include_router(consents_router, prefix=API_V1_PREFIX)
 app.include_router(beta_survey_router, prefix=API_V1_PREFIX)
 app.include_router(features_router, prefix=API_V1_PREFIX)
@@ -104,6 +107,9 @@ async def add_process_time_header(request: Request, call_next):
     response.headers["X-Process-Time"] = str(process_time)
     return response
 
+
+# Server logs: time, method, route and status; no address, id or date
+access_log.install(app.routes)
 
 # Last: CORS must wrap the middlewares above (see allow_origins).
 allow_origins(app, parse_origins(CORS_ALLOWED_ORIGINS))

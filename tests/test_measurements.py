@@ -11,7 +11,6 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 
 import psycopg2
@@ -19,24 +18,15 @@ import pytest
 from cardiolab.protocols.resting import HRVFeatures
 from fastapi.testclient import TestClient
 
-from app.dependencies import get_accounts, get_consents, get_db, get_features
-from app.main import app
 from app.routers import imports as router
 from app.services import measurements as service
 from app.services.consents import (
     REQUIRED_CONSENTS,
-    ConsentRecord,
-    ConsentSource,
     ConsentType,
 )
 from app.services.features import FeatureState
 from tests.fakes import (
-    FakeAccountRepository,
-    FakeConsentRepository,
-    FakeFeatureRepository,
     FakeHRVRepository,
-    make_account,
-    make_feature,
 )
 from tests.tokens import auth_headers
 
@@ -60,59 +50,6 @@ def _test_file(
             _file(seed + 1, standing, up - 10, up + 10),
         ]
     )
-
-
-@pytest.fixture
-def repo(monkeypatch: pytest.MonkeyPatch) -> FakeHRVRepository:
-    """Install an in-memory repository; writing needs the user's lock."""
-    fake = FakeHRVRepository()
-    locked: list[str] = []
-
-    @contextmanager
-    def lock(_conn, user_id: str) -> Iterator[None]:
-        locked.append(user_id)
-        yield
-        locked.remove(user_id)
-
-    def open_repository() -> FakeHRVRepository:
-        assert locked
-        return fake
-
-    monkeypatch.setattr(router, "user_lock", lock)
-    monkeypatch.setattr(router, "get_repository", open_repository)
-    return fake
-
-
-@pytest.fixture
-def stores() -> Iterator[tuple]:
-    """Install empty accounts and consents, and the feature open to everyone."""
-    accounts, consents = FakeAccountRepository(), FakeConsentRepository()
-    features = FakeFeatureRepository(make_feature("import.polar", FeatureState.ALL))
-    overrides = {
-        get_accounts: lambda: accounts,
-        get_consents: lambda: consents,
-        get_features: lambda: features,
-        get_db: lambda: None,
-    }
-    app.dependency_overrides.update(overrides)
-    yield accounts, consents, features
-    for dependency in overrides:
-        app.dependency_overrides.pop(dependency, None)
-
-
-@pytest.fixture
-def user_id(stores: tuple, repo: FakeHRVRepository) -> str:
-    """Return an approved user who gave the required agreements."""
-    accounts, consents, _ = stores
-    uid = str(uuid.uuid4())
-    accounts.accounts[uid] = make_account(uid)
-    consents.rows[uid] = [
-        ConsentRecord(
-            consent_type, "2026-12", True, ConsentSource.SIGNUP, datetime.now(UTC)
-        )
-        for consent_type in REQUIRED_CONSENTS
-    ]
-    return uid
 
 
 def _send(client: TestClient, user_id: str, content: bytes | None = None, **form):
