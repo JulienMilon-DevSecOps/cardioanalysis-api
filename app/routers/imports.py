@@ -6,7 +6,6 @@ which records nothing, then the import. The rules are in
 (measurements); this router maps their errors to HTTP.
 """
 
-import math
 from datetime import date as Date  # noqa: N812 — a form field is named "date"
 from typing import Annotated
 
@@ -23,16 +22,9 @@ from fastapi import (
 from fastapi.encoders import jsonable_encoder
 
 from app.dependencies import get_db, require_agreements, require_feature
-from app.schemas.imports import ImportPreviewResponse, RecordingQuality
-from app.schemas.measurements import (
-    HeartRateRise,
-    MeasurementProtocol,
-    MeasurementSummary,
-    OrthostaticSummary,
-    PhaseSummary,
-    RestingSummary,
-    TransitionSummary,
-)
+from app.routers.measurement_views import quality, summary
+from app.schemas.imports import ImportPreviewResponse
+from app.schemas.measurements import MeasurementProtocol, MeasurementSummary
 from app.services.accounts import Account
 from app.services.db import get_repository, user_lock
 from app.services.imports import (
@@ -41,11 +33,8 @@ from app.services.imports import (
     read_recording,
 )
 from app.services.measurements import (
-    HR_RISE_HIGH,
-    HR_RISE_LOW,
     MeasurementExistsError,
     analyse_recording,
-    hr_rise_level,
     is_future,
     record_measurement,
 )
@@ -60,67 +49,6 @@ def _refused(code: str, message: str) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail={"code": code, "message": message},
-    )
-
-
-def _finite(value: float | None) -> float | None:
-    """Return ``None`` for a value that could not be computed (NaN)."""
-    return value if value is not None and math.isfinite(value) else None
-
-
-def _quality(quality) -> RecordingQuality | None:
-    return quality and RecordingQuality(
-        grade=quality.grade, artifact_pct=quality.artifact_pct
-    )
-
-
-def _phase(features) -> PhaseSummary:
-    return PhaseSummary(
-        duration_sec=_finite(features.duration),
-        mean_hr=_finite(features.mean_hr),
-        rmssd=_finite(features.rmssd),
-        quality=_quality(features.quality),
-    )
-
-
-def _summary(protocol: MeasurementProtocol, day: Date, stored) -> MeasurementSummary:
-    if protocol == "orthostatic":
-        return _orthostatic_summary(day, stored)
-    return RestingSummary(
-        protocol=protocol,
-        date=day,
-        score=_finite(stored.score),
-        rmssd=_finite(stored.rmssd),
-        mean_hr=_finite(stored.mean_hr),
-        duration_sec=_finite(stored.duration),
-        quality=_quality(stored.quality),
-    )
-
-
-def _orthostatic_summary(day: Date, test) -> OrthostaticSummary:
-    supine, standing = _phase(test.supine), _phase(test.standing)
-    transition = TransitionSummary(
-        duration_sec=_finite(test.transition_duration_sec),
-        peak_hr=_finite(test.transition_peak_hr),
-    )
-    durations = [p.duration_sec for p in (supine, transition, standing)]
-    rise = _finite(test.hr_response)
-    return OrthostaticSummary(
-        protocol="orthostatic",
-        date=day,
-        score=_finite(test.readiness_score),
-        standing_score=_finite(test.score),
-        hr_rise=HeartRateRise(
-            bpm=rise,
-            level=None if rise is None else hr_rise_level(rise),
-            low_below=HR_RISE_LOW,
-            high_above=HR_RISE_HIGH,
-        ),
-        supine=supine,
-        transition=transition,
-        standing=standing,
-        duration_sec=None if None in durations else sum(durations),
-        quality=_quality(test.quality),
     )
 
 
@@ -151,7 +79,7 @@ def preview_import(
         date=preview.date,
         n_beats=preview.n_beats,
         duration_sec=preview.duration_sec,
-        quality=_quality(preview.quality),
+        quality=quality(preview.quality),
     )
 
 
@@ -212,7 +140,7 @@ def import_measurement(
             detail={
                 "code": "measurement_exists",
                 "message": str(exc),
-                "measurement": jsonable_encoder(_summary(protocol, day, exc.existing)),
+                "measurement": jsonable_encoder(summary(protocol, day, exc.existing)),
             },
         ) from exc
     except psycopg2.OperationalError as exc:
@@ -223,4 +151,4 @@ def import_measurement(
     if replaced:
         response.status_code = status.HTTP_200_OK
     response.headers["Location"] = f"/v1/measurements/{protocol}/{day}"
-    return _summary(protocol, day, stored)
+    return summary(protocol, day, stored)

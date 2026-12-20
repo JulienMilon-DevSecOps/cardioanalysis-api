@@ -79,3 +79,81 @@ class OrthostaticSummary(_Summary):
 MeasurementSummary = Annotated[
     RestingSummary | OrthostaticSummary, Field(discriminator="protocol")
 ]
+
+
+class HrvMetrics(BaseModel):
+    """Values cardiolab computes on a recording, artefacts corrected."""
+
+    rmssd: float | None = Field(description="ms")
+    ln_rmssd: float | None = Field(description="ln(ms)")
+    sdnn: float | None = Field(description="ms")
+    pnn50: float | None = Field(description="%")
+    mean_hr: float | None = Field(description="bpm")
+    vlf: float | None = Field(description="Very low frequencies, ms²")
+    lf: float | None = Field(description="Low frequencies, ms²")
+    hf: float | None = Field(description="High frequencies, ms²")
+    lf_hf: float | None = Field(description="Ratio, no unit")
+    hf_pct: float | None = Field(description="Share of HF in the total power, 0–1")
+    lf_nu: float | None = Field(description="Normalised units, 0–1")
+    hf_nu: float | None = Field(description="Normalised units, 0–1")
+    hf_hr: float | None = Field(description="HF divided by the heart rate, ms²/bpm")
+    sd1: float | None = Field(description="Poincaré plot, ms")
+    sd2: float | None = Field(description="Poincaré plot, ms")
+    sd_ratio: float | None = Field(description="SD1 / SD2, no unit")
+    dfa_alpha1: float | None = Field(description="Fractal exponent, no unit")
+    apen: float | None = Field(description="Approximate entropy, no unit")
+    sampen: float | None = Field(description="Sample entropy, no unit")
+
+
+class RestingDetail(RestingSummary):
+    """Measurement at rest with every computed value."""
+
+    spectral_method: str | None = Field(description="`lomb`, `welch` or `ar`")
+    metrics: HrvMetrics
+
+
+class PhaseDetail(PhaseSummary):
+    """Lying or standing phase with every computed value."""
+
+    metrics: HrvMetrics
+
+
+class OrthostaticChanges(BaseModel):
+    """Changes from lying to standing."""
+
+    delta_rmssd: float | None = Field(description="Lying minus standing, ms")
+    hf_response_pct: float | None = Field(
+        description="HF power, standing against lying, %; negative when it drops"
+    )
+    hf_hr_pct_change: float | None = Field(
+        description="HF / heart rate, %; positive when it drops"
+    )
+    lf_hr_pct_change: float | None = Field(
+        description="LF / heart rate, %; positive when it rises"
+    )
+    lf_hf_ratio_change: float | None = Field(
+        description="LF/HF standing divided by LF/HF lying, no unit"
+    )
+
+
+class OrthostaticDetail(OrthostaticSummary):
+    """Orthostatic test with every computed value."""
+
+    spectral_method: str | None = Field(description="`lomb`, `welch` or `ar`")
+    supine: PhaseDetail
+    standing: PhaseDetail
+    changes: OrthostaticChanges
+
+
+MeasurementDetail = Annotated[
+    RestingDetail | OrthostaticDetail, Field(discriminator="protocol")
+]
+
+
+class MeasurementList(BaseModel):
+    """One page of measurements, the most recent first."""
+
+    items: list[MeasurementSummary]
+    total: int = Field(description="Measurements found with these filters")
+    limit: int
+    offset: int

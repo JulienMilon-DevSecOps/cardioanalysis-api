@@ -133,6 +133,50 @@ def load_measurement(
     return repo.load_features_for_date(user_id, day.isoformat())
 
 
+def list_measurements(
+    repo: HRVRepository,
+    user_id: str,
+    protocol: str | None = None,
+    first: date | None = None,
+    last: date | None = None,
+) -> list[tuple[str, Measurement]]:
+    """Return ``(protocol, measurement)``, the most recent first, filters applied.
+
+    ``first`` and ``last`` are included. Both protocols are read when
+    ``protocol`` is ``None``; a resting measurement comes before a test of
+    the same day.
+    """
+    loaders = {RESTING: repo.load_features, ORTHOSTATIC: repo.load_orthostatic}
+    found = []
+    for name, load in loaders.items():
+        if protocol not in (None, name):
+            continue
+        for item in load(user_id):
+            day = date.fromisoformat(str(item.date)[:10])
+            if (first is None or day >= first) and (last is None or day <= last):
+                found.append((day, name == RESTING, name, item))
+    found.sort(key=lambda row: row[:2], reverse=True)
+    return [(name, item) for _, _, name, item in found]
+
+
+def delete_measurement(
+    repo: HRVRepository, user_id: str, protocol: str, day: date
+) -> bool:
+    """Delete a measurement and its RR intervals, then score the next days again.
+
+    Call it under ``user_lock``. The training load of that day, built from
+    its readiness, is cleared until a new measurement, as cardiolab does.
+
+    Returns:
+        ``False`` when there was no measurement: nothing changes.
+
+    """
+    if not repo.delete_measurement(user_id, protocol, day.isoformat()):
+        return False
+    rescore(repo, user_id, protocol, since=day)
+    return True
+
+
 def record_measurement(
     repo: HRVRepository,
     user_id: str,
