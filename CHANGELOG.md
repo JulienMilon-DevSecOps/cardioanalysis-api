@@ -47,6 +47,16 @@ the README, "Database and migrations".
   `404 measurement_not_found`.
 * A user's imports and deletions are not recorded in the admin journal (test).
 
+### Added — Chart series of a measurement
+
+* **`GET /v1/measurements/{protocol}/{day}/series?kind=rr|hr|spectrum|poincare`**: the points of
+  a chart, computed on demand from the stored RR intervals, with their units. The beats are those
+  of the analysis (artefacts corrected): the band powers and SD1/SD2 of the detail are found
+  again. Corrected beats are marked by their time.
+* Orthostatic test: phase limits on the time axis; spectrum and Poincaré cloud of one phase
+  (`phase=supine`, default, or `standing`).
+* `404 raw_data_missing` without stored RR intervals; `422 phase_not_available`.
+
 ### Security — Server logs
 
 * uvicorn's access lines keep the time, method, route template and status, but no client address

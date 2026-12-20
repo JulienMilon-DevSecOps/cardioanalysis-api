@@ -388,6 +388,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 |--------|----------|--------|-------------|
 | GET    | `/v1/measurements` | approved | The user's measurements, most recent first (query `protocol`, `from`, `to`, `limit`, `offset`) |
 | GET    | `/v1/measurements/{protocol}/{day}` | approved | One measurement with every computed value |
+| GET    | `/v1/measurements/{protocol}/{day}/series` | approved | The points of one chart (query `kind`, `phase`) |
 | DELETE | `/v1/measurements/{protocol}/{day}` | approved | Delete a measurement and its RR intervals → `204` |
 
 **List**
@@ -418,6 +419,30 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Rights.** An approved account is enough: no agreement and no feature. A user can see and delete their data while the import is closed. Another user's measurement answers `404 measurement_not_found`, as one that does not exist.
 - **Deletion.** Definitive, RR intervals included; the front asks for confirmation. The scores of the following days of the same protocol are recomputed, and so are the training loads built from them. The load of the deleted day is cleared (`trimp = null`) until a new measurement of that day is imported. Deleting again answers `404`.
 - **Not in the admin journal.** Imports and deletions by a user of their own data are not recorded in the audit journal: together, they would form the user's measurement history.
+
+**Chart series**: computed on demand from the stored RR intervals, nothing more is stored. The API returns points only; the site draws interactive charts and shows each point's exact values on hover.
+
+| `kind` | Points | Other fields |
+|--------|--------|--------------|
+| `rr`, `hr` | `t` (s) and `values` (ms or bpm), one per beat, over the whole measurement | `corrected_sec`, `duration_sec`, `phases` (test only) |
+| `spectrum` | `freqs` (Hz) and `psd` (ms²/Hz), up to 0.4 Hz | `method`, `bands`, `band_powers` (ms²) |
+| `poincare` | `rr_n` and `rr_n1` (ms), each interval against the next | `sd1`, `sd2`, `sd_ratio`, `center` |
+
+```json
+{
+  "kind": "hr",
+  "units": {"t": "s", "values": "bpm", "corrected_sec": "s"},
+  "t": [0.912, 1.808, 2.731],
+  "values": [65.79, 66.96, 65.01],
+  "corrected_sec": [],
+  "duration_sec": 609.9,
+  "phases": {"supine": {"start_sec": 0.0, "end_sec": 317.0}, "transition": {"start_sec": 317.0, "end_sec": 329.0}, "standing": {"start_sec": 329.0, "end_sec": 609.9}}
+}
+```
+
+- **The beats of the analysis.** Artefacts corrected and impossible values removed, as cardiolab does: the values of the detail are found again (band powers are the areas of the spectrum; SD1 and SD2 those of the cloud). `corrected_sec` gives the times of the corrected beats, for the site to mark them.
+- **Orthostatic test.** `phases` places the lying, transition and standing phases on the time axis. The spectrum and the cloud are those of one phase: `phase=supine` (default) or `standing`.
+- **Refusals.** `422 phase_not_available` for a phase on a resting measurement or a series over time; `404 raw_data_missing` for a measurement without stored RR intervals (older imports); `422 phases_not_detected` if the current cardiolab no longer finds the phases of a test.
 
 ### Administration
 

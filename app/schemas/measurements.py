@@ -157,3 +157,69 @@ class MeasurementList(BaseModel):
     total: int = Field(description="Measurements found with these filters")
     limit: int
     offset: int
+
+
+# Chart series of a measurement (GET /v1/measurements/{protocol}/{day}/series)
+SeriesKind = Literal["rr", "hr", "spectrum", "poincare"]
+SeriesPhase = Literal["supine", "standing"]
+
+
+class TimeRange(BaseModel):
+    """Part of a recording, in seconds from its start."""
+
+    start_sec: float
+    end_sec: float
+
+
+class PhaseLimits(BaseModel):
+    """Phases of an orthostatic test on the time axis."""
+
+    supine: TimeRange
+    transition: TimeRange
+    standing: TimeRange
+
+
+class TimeSeries(BaseModel):
+    """RR intervals or heart rate, beat by beat, over the whole measurement."""
+
+    kind: Literal["rr", "hr"]
+    units: dict[str, str] = Field(description="Unit of each field")
+    t: list[float] = Field(description="Time of each beat from the start, s")
+    values: list[float] = Field(description="RR interval (ms) or heart rate (bpm)")
+    corrected_sec: list[float] = Field(
+        description="Times of the beats corrected by the analysis, s"
+    )
+    duration_sec: float
+    phases: PhaseLimits | None = Field(description="Orthostatic test only")
+
+
+class SpectrumSeries(BaseModel):
+    """Power spectral density, up to 0.4 Hz, with its bands."""
+
+    kind: Literal["spectrum"]
+    phase: SeriesPhase | None = Field(description="Orthostatic test only")
+    method: str = Field(description="`lomb`, `welch` or `ar`")
+    units: dict[str, str] = Field(description="Unit of each field")
+    freqs: list[float]
+    psd: list[float]
+    bands: dict[str, tuple[float, float]] = Field(description="`vlf`, `lf`, `hf`")
+    band_powers: dict[str, float] = Field(description="Area of each band")
+
+
+class PoincareSeries(BaseModel):
+    """Poincaré cloud: each RR interval against the next one."""
+
+    kind: Literal["poincare"]
+    phase: SeriesPhase | None = Field(description="Orthostatic test only")
+    units: dict[str, str] = Field(description="Unit of each field")
+    rr_n: list[float]
+    rr_n1: list[float]
+    sd1: float | None
+    sd2: float | None
+    sd_ratio: float | None
+    center: tuple[float, float] = Field(description="Mean RR(n), mean RR(n+1)")
+
+
+MeasurementSeries = Annotated[
+    TimeSeries | SpectrumSeries | PoincareSeries, Field(discriminator="kind")
+]

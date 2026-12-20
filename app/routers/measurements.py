@@ -1,4 +1,6 @@
-"""Recorded measurements: list, detail and deletion (``/v1/measurements``).
+"""Recorded measurements: list, detail, chart series and deletion.
+
+Routes under ``/v1/measurements``.
 
 Measurements are created by the import (``/v1/imports``). A measurement is
 named by its protocol and its day; the user comes from the token only. The
@@ -12,18 +14,31 @@ import psycopg2
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.dependencies import get_db, require_status
-from app.routers.measurement_views import measurement_detail, summary
+from app.routers.measurement_views import (
+    measurement_detail,
+    series_response,
+    summary,
+)
 from app.schemas.measurements import (
     MeasurementDetail,
     MeasurementList,
     MeasurementProtocol,
+    MeasurementSeries,
+    SeriesKind,
+    SeriesPhase,
 )
 from app.services.accounts import Account, AccountStatus
 from app.services.db import get_repository, user_lock
+from app.services.imports import RecordingRefusedError
 from app.services.measurements import (
     delete_measurement,
     list_measurements,
     load_measurement,
+)
+from app.services.series import (
+    PhaseNotAvailableError,
+    RawDataMissingError,
+    measurement_series,
 )
 
 router = APIRouter(prefix="/measurements", tags=["measurements"])
@@ -94,6 +109,58 @@ def get_measurement(
     if found is None:
         raise _NOT_FOUND
     return measurement_detail(protocol, day, found)
+
+
+# Not async: the analysis would block the other requests
+@router.get("/{protocol}/{day}/series")
+def get_measurement_series(
+    protocol: MeasurementProtocol,
+    day: Date,
+    kind: SeriesKind,
+    account: Annotated[Account, Depends(_approved)],
+    phase: SeriesPhase | None = None,
+) -> MeasurementSeries:
+    """Return the points of one chart of a measurement, computed on demand.
+
+    ``kind``: ``rr`` or ``hr`` over the whole measurement (with the phase
+    limits of a test), ``spectrum`` up to 0.4 Hz, or ``poincare``. For an
+    orthostatic test, ``phase`` (``supine`` by default, or ``standing``)
+    chooses the part the spectrum and the cloud are drawn from.
+
+    Refusals: 404 ``measurement_not_found``, also for another user's; 404
+    ``raw_data_missing`` without stored RR intervals; 422
+    ``phase_not_available`` for a phase on a resting measurement or a series
+    over time; 422 ``phases_not_detected``.
+    """
+    try:
+        with get_repository() as repo:
+            series = measurement_series(
+                repo, account.user_id, protocol, day, kind, phase
+            )
+    except psycopg2.OperationalError as exc:
+        raise _UNAVAILABLE from exc
+    except PhaseNotAvailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "phase_not_available",
+                "message": "A phase is only given for the spectrum or Poincaré "
+                "plot of an orthostatic test",
+            },
+        ) from exc
+    except RawDataMissingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "raw_data_missing", "message": "No RR intervals stored"},
+        ) from exc
+    except RecordingRefusedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    if series is None:
+        raise _NOT_FOUND
+    return series_response(series)
 
 
 @router.delete("/{protocol}/{day}", status_code=status.HTTP_204_NO_CONTENT)

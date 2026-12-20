@@ -124,6 +124,26 @@ grep 'HTTP/1.1"' "$JOURNAL_API" | grep -c "127.0.0.1\|$TEST_ID\|2026-01-"   # AC
 grep measurements "$JOURNAL_API" | tail -2   # ACC-16 : heure, "DELETE /v1/measurements/{protocol}/{day} HTTP/1.1" 404 Not Found, puis "GET /v1/measurements HTTP/1.1" 200 OK
 ```
 
+## 7. Graphiques d'une mesure
+
+```bash
+jeton
+serie() { appel "$API/v1/measurements/$1/series?$2" -o "$T/serie.json"; }
+voir() { python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print({k: len(v) if isinstance(v, list) else v for k, v in d.items()})' "$T/serie.json"; }
+valeur() { appel "$API/v1/measurements/$1" | grep -o "\"$2\":[0-9.]*"; }
+serie resting/2026-01-16 kind=rr; voir       # IMP-43, 45 : 200 ; autant de t que de values, ms, phases None
+valeur resting/2026-01-16 duration_sec       # IMP-45 : la même durée que duration_sec
+serie resting/2026-01-16 kind=spectrum; voir    # IMP-46 : freqs jusqu'à 0,4 Hz, bandes vlf, lf, hf
+valeur resting/2026-01-16 lf; valeur resting/2026-01-16 hf   # IMP-44 : les puissances lf et hf de band_powers
+serie orthostatic/2026-01-15 kind=hr; voir   # IMP-45 : bpm, phases supine, transition, standing
+serie orthostatic/2026-01-15 "kind=poincare&phase=standing"; voir   # IMP-47 : phase standing, un point de moins que de battements debout
+valeur orthostatic/2026-01-15 sd1            # IMP-44 : supine puis standing ; celui de standing égale sd1 ci-dessus
+appel "$API/v1/measurements/resting/2026-01-16/series?kind=spectrum&phase=supine"   # IMP-47 : 422 phase_not_available
+appel "$API/v1/measurements/orthostatic/2026-01-15/series?kind=rr&phase=standing"   # IMP-47 : 422 phase_not_available
+appel "$API/v1/measurements/resting/2026-01-15/series?kind=rr"   # IMP-42 : 404 measurement_not_found, supprimée plus haut
+grep series "$JOURNAL_API" | tail -1         # ACC-16 : "GET /v1/measurements/{protocol}/{day}/series?… HTTP/1.1" 404 Not Found
+```
+
 ## Nettoyer et arrêter
 
 ```bash

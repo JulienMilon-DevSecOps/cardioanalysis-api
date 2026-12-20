@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 from cardiolab.database.repository import OrthostaticRecord
 from cardiolab.protocols.resting import HRVFeatures
+from cardiolab.signals.rr import RRSeries
 
 from app.services.accounts import (
     Account,
@@ -736,6 +737,11 @@ class FakeHRVRepository:
             "rr": list(rr.intervals),
             **fields,
         }
+
+    def load_raw_session(self, user_id: str, date: str, protocol: str):
+        """Return the RR intervals of a day, or ``None``."""
+        row = self.raw.get((user_id, date, protocol))
+        return row and RRSeries(row["rr"])
 
     def list_raw_sessions(self, user_id: str, protocol: str) -> list[dict]:
         """Return the stored recordings of a protocol, oldest first."""
