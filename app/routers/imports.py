@@ -22,11 +22,10 @@ from fastapi import (
 )
 from fastapi.encoders import jsonable_encoder
 
-from app.dependencies import get_db, require_consent, require_feature
+from app.dependencies import get_db, require_agreements, require_feature
 from app.schemas.imports import ImportPreviewResponse, RecordingQuality
 from app.schemas.measurements import MeasurementProtocol, MeasurementSummary
 from app.services.accounts import Account
-from app.services.consents import ConsentType
 from app.services.db import get_repository, user_lock
 from app.services.imports import (
     RecordingRefusedError,
@@ -115,7 +114,7 @@ def import_measurement(
     file: UploadFile,
     protocol: Annotated[MeasurementProtocol, Form()],
     day: Annotated[Date, Form(alias="date", ge=Date(2000, 1, 1))],
-    account: Annotated[Account, Depends(require_consent(ConsentType.HEALTH_DATA))],
+    account: Annotated[Account, Depends(require_agreements)],
     conn: Annotated[object, Depends(get_db)],
     response: Response,
     replace: Annotated[bool, Form()] = False,
