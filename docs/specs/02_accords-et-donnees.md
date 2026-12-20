@@ -1,6 +1,6 @@
 # 02 — Accords et données personnelles
 
-> Version : 0.3.0, complétée en 0.4.0 (ACC-08). Tests manuels : [02](../tests-manuels/02_accords-et-donnees.md).
+> Version : 0.3.0, complétée en 0.4.0 (ACC-08, ACC-16, ACC-17). Tests manuels : [02](../tests-manuels/02_accords-et-donnees.md).
 
 ## Besoin
 
@@ -50,6 +50,13 @@ les relire et les retirer. Elle doit aussi pouvoir tout effacer, seule et à tou
 | **ACC-13** | Le dernier administrateur approuvé ne peut pas être supprimé. | auto |
 | **ACC-14** | Le journal garde la date, l'identifiant technique du compte, l'auteur et le nombre de lignes effacées. Il ne contient ni nom, ni e-mail, ni donnée de santé. | auto, manuel |
 | **ACC-15** | Si la suppression chez Keycloak n'est pas configurée, rien n'est effacé. | auto |
+
+### Journaux techniques
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **ACC-16** | Le serveur note chaque requête avec son heure, sa méthode, sa route et son statut. Il ne note ni l'adresse IP, ni les valeurs de l'adresse : identifiant, date d'une mesure ou filtre. Par exemple `DELETE /v1/measurements/{protocol}/{day}`. | auto, manuel |
+| **ACC-17** | Les actions d'un sportif sur ses propres données, comme un import ou une suppression, ne sont pas inscrites au journal d'administration : leur suite formerait son historique de mesures. | auto, manuel |
 
 ## Refus
 
