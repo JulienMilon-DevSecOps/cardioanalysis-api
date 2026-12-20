@@ -21,7 +21,12 @@ from app.dependencies import get_accounts, get_consents, get_db, get_features
 from app.main import app
 from app.routers import imports as router
 from app.services import measurements as service
-from app.services.consents import ConsentRecord, ConsentSource, ConsentType
+from app.services.consents import (
+    REQUIRED_CONSENTS,
+    ConsentRecord,
+    ConsentSource,
+    ConsentType,
+)
 from app.services.features import FeatureState
 from tests.fakes import (
     FakeAccountRepository,
@@ -82,18 +87,15 @@ def stores() -> Iterator[tuple]:
 
 @pytest.fixture
 def user_id(stores: tuple, repo: FakeHRVRepository) -> str:
-    """Return an approved user who agreed to the use of health data."""
+    """Return an approved user who gave the required agreements."""
     accounts, consents, _ = stores
     uid = str(uuid.uuid4())
     accounts.accounts[uid] = make_account(uid)
     consents.rows[uid] = [
         ConsentRecord(
-            ConsentType.HEALTH_DATA,
-            "2026-12",
-            True,
-            ConsentSource.PROFILE,
-            datetime.now(UTC),
+            consent_type, "2026-12", True, ConsentSource.SIGNUP, datetime.now(UTC)
         )
+        for consent_type in REQUIRED_CONSENTS
     ]
     return uid
 
@@ -233,17 +235,19 @@ class TestRefusals:
         """Standard validation errors."""
         assert _send(client, user_id, **form).status_code == 422
 
+    @pytest.mark.parametrize("missing", sorted(REQUIRED_CONSENTS))
     def test_consent_required(
-        self, client: TestClient, user_id: str, stores: tuple
+        self, client: TestClient, user_id: str, stores: tuple, missing: ConsentType
     ) -> None:
-        """Without the agreement → 403, with the one to ask for."""
-        stores[1].rows[user_id] = []
+        """Without one of the agreements → 403, with the one to ask for."""
+        rows = stores[1].rows
+        rows[user_id] = [r for r in rows[user_id] if r.consent_type != missing]
 
         response = _send(client, user_id)
 
         assert response.status_code == 403
         assert response.json()["detail"]["code"] == "consent_required"
-        assert response.json()["detail"]["consent_type"] == "health_data"
+        assert response.json()["detail"]["consent_type"] == missing
 
     def test_feature_off(self, client: TestClient, user_id: str, stores: tuple) -> None:
         """Feature switched off → 403."""
