@@ -65,8 +65,11 @@ def accounts() -> Iterator[FakeAccountRepository]:
 
 @pytest.fixture
 def features() -> Iterator[FakeFeatureRepository]:
-    """Install the feature of the route, open to everyone."""
-    fake = FakeFeatureRepository(make_feature("import.polar", FeatureState.ALL))
+    """Install the features of the route, open to everyone."""
+    fake = FakeFeatureRepository(
+        make_feature("import.polar", FeatureState.ALL),
+        make_feature("import.garmin_fit", FeatureState.ALL),
+    )
     app.dependency_overrides[get_features] = lambda: fake
     yield fake
     app.dependency_overrides.pop(get_features, None)
@@ -153,7 +156,7 @@ class TestRefusals:
             (b"<html>\n<p>Hello</p>\n</html>", "unsupported_format"),
             (b"a,b\n1,2\n", "unsupported_format"),
             (b"\x89PNG\r\n\x00\x00\x00", "unsupported_format"),
-            (_FIT, "unsupported_format"),
+            (_FIT, "unreadable_file"),
             (b"date,rMSSD,HR\n2026-01-01,50,60\n", "unsupported_format"),
             (b"", "unreadable_file"),
             (b" \n\n", "unreadable_file"),
@@ -166,7 +169,7 @@ class TestRefusals:
             "text",
             "csv-without-rr",
             "binary",
-            "fit",
+            "truncated-fit",
             "hrv4training",
             "empty",
             "blank",

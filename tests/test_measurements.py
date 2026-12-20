@@ -338,7 +338,8 @@ def test_analysis_writes_no_health_data_to_the_logs() -> None:
         "from cardiolab.signals.rr import RRSeries\n"
         "values = [1900, 2000] * 160 + [1400, 1390] * 220\n"
         "rr = RRSeries(values)\n"
-        "analyse_recording('orthostatic', N(rr=rr, n_beats=len(values)))\n"
+        "recording = N(rr=rr, n_beats=len(values), suggested_type='orthostatic')\n"
+        "analyse_recording('orthostatic', recording)\n"
     )
 
     done = subprocess.run(  # noqa: S603 — fixed command
