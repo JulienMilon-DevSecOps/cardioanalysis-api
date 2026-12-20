@@ -7,6 +7,7 @@ Cette documentation est en français. Le [README](../README.md) et le
 |---|---|
 | Ce que fait l'API, règle par règle | [Spécifications](#spécifications-fonctionnelles) |
 | Vérifier une fonction à la main | [Tests manuels](#tests-manuels) |
+| Développer dans ce projet | [Développement](#développement) |
 | Les routes, leurs champs et leurs réponses | [README](../README.md#api-reference), ou `/docs` sur une API démarrée |
 
 ## Spécifications fonctionnelles
@@ -49,3 +50,21 @@ Commencer par la [préparation](tests-manuels/00_preparation.md).
 | [03 Fonctionnalités et questionnaire bêta](tests-manuels/03_fonctionnalites-beta.md) | [03](specs/03_fonctionnalites-beta.md) |
 | [04 Profil sportif](tests-manuels/04_profil-sportif.md) | [04](specs/04_profil-sportif.md) |
 | [05 Import et mesures](tests-manuels/05_import-et-mesures.md) | [05](specs/05_import-et-mesures.md) |
+
+## Développement
+
+Pour commencer : [environnement local](developpement/05_environnement-local.md), puis
+[écrire une route](developpement/02_ecrire-une-route.md).
+
+| Page | Contenu |
+|---|---|
+| [01 Architecture](developpement/01_architecture.md) | Rôle de chaque couche, règles d'import |
+| [02 Écrire une route](developpement/02_ecrire-une-route.md) | Étapes, dépendances, erreurs, conventions, fichiers reçus |
+| [03 Authentification](developpement/03_authentification.md) | Clients Keycloak, contenu d'un jeton |
+| [04 Base et migrations](developpement/04_base-et-migrations.md) | Écrire une migration, mettre à jour cardiolab |
+| [05 Environnement local](developpement/05_environnement-local.md) | Premier lancement, stack, fichiers `.env` |
+| [06 Tests](developpement/06_tests.md) | Écrire un test, vérifier avant de pousser |
+| [07 Dépendances](developpement/07_dependances.md) | Utiliser uv |
+| [08 Workflow](developpement/08_workflow.md) | Branches, commits, versions, dépôt public |
+| [09 Dépannage](developpement/09_depannage.md) | Erreurs fréquentes |
+| [10 Décisions](developpement/10_decisions.md) | Choix et raisons |
