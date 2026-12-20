@@ -34,6 +34,10 @@ def _line(path: str, method: str = "GET") -> str:
         ),
         ("/v1/measurements?protocol=resting&from=2026-01-01", "/v1/measurements?…"),
         (
+            "/v1/measurements/orthostatic/2026-01-10/series?kind=hr",
+            "/v1/measurements/{protocol}/{day}/series?…",
+        ),
+        (
             "/v1/admin/accounts/4b1e6a1e-0000-4000-8000-000000000000",
             "/v1/admin/accounts/{user_id}",
         ),

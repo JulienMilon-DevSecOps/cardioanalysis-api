@@ -24,6 +24,7 @@ from cardiolab.sensors_tools import Recording
 from cardiolab.signals.quality import signal_quality
 from cardiolab.signals.rr import RRSeries
 
+from app.routers.measurement_views import summary
 from app.services import db
 from app.services.measurements import (
     MeasurementExistsError,
@@ -39,6 +40,7 @@ from app.services.profile import (
     load_profile,
     save_profile,
 )
+from app.services.series import measurement_series
 
 # Values of the required columns, by type; text columns receive the user id, so
 # that keys such as activity_id differ between users.
@@ -321,6 +323,28 @@ def test_deletion_gives_the_scores_of_a_full_reprocessing(
     pending = [s for s in report.sessions if s.status == "pending"]
     assert [(s.date, s.changed_fields) for s in pending] == [(gone, [])]
     assert {s.status for s in report.sessions} == {"unchanged", "pending"}
+
+
+@pytest.mark.parametrize("protocol", ["resting", "orthostatic"])
+def test_series_show_the_stored_values(repo: HRVRepository, protocol: str) -> None:
+    """RR read back from the database: the charts give the recorded values."""
+    user_id, day = str(uuid.uuid4()), date(2026, 1, 1)
+    stored, _ = _import(repo, user_id, day, seed=3, protocol=protocol)
+    main = stored.supine if protocol == "orthostatic" else stored
+
+    over_time = measurement_series(repo, user_id, protocol, day, "rr")
+    spectrum = measurement_series(repo, user_id, protocol, day, "spectrum")
+    cloud = measurement_series(repo, user_id, protocol, day, "poincare")
+
+    duration = summary(protocol, day, stored).duration_sec
+    assert over_time.analysed.rr.duration == pytest.approx(duration)
+    assert (over_time.analysed.phases is None) == (protocol == "resting")
+    powers = spectrum.spectrum.band_powers
+    assert (powers["LF"], powers["HF"]) == pytest.approx((main.lf, main.hf))
+    assert (cloud.poincare.sd1, cloud.poincare.sd2) == pytest.approx(
+        (main.sd1, main.sd2)
+    )
+    assert measurement_series(repo, str(uuid.uuid4()), protocol, day, "rr") is None
 
 
 @pytest.mark.parametrize("protocol", ["resting", "orthostatic"])
