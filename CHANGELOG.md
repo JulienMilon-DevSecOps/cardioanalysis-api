@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Upgrading from 0.3.0**: apply the cardiolab migrations (`V008` to `V010`); the command is in
 the README, "Database and migrations".
 
+### Added — Documentation
+
+* **`docs/`** (in French): functional specifications with numbered rules, and a manual test page
+  for each, run locally with throwaway accounts.
+
 ### Added — Import of a resting measurement
 
 * **`POST /v1/imports`**: analyses a recording and stores its results and RR intervals, one
