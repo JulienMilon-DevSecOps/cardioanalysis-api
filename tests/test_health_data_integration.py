@@ -27,8 +27,8 @@ from cardiolab.signals.rr import RRSeries
 from app.services import db
 from app.services.measurements import (
     MeasurementExistsError,
-    analyse_resting,
-    record_resting,
+    analyse_recording,
+    record_measurement,
 )
 from app.services.profile import (
     Profile,
@@ -155,26 +155,40 @@ def test_profile_is_saved_read_back_and_locked(repo: HRVRepository) -> None:
     assert save_profile(repo, user_id, lighter).values == lighter
 
 
-def _recording(seed: int) -> Recording:
-    """Five minutes at rest, different for each seed."""
+def _recording(seed: int, protocol: str = "resting") -> Recording:
+    """Five minutes at rest, then five standing for a test; one per seed."""
     rng = random.Random(seed)  # noqa: S311 — not cryptographic
     centre, spread = rng.randint(850, 1000), rng.randint(30, 90)
-    rr = RRSeries([centre + rng.uniform(-spread, spread) for _ in range(330)])
+    values = [centre + rng.uniform(-spread, spread) for _ in range(330)]
+    if protocol == "orthostatic":
+        up = centre - rng.randint(180, 260)
+        values += [up + rng.uniform(-15, 15) for _ in range(450)]
+    rr = RRSeries(values)
     return Recording(
         rr=rr,
         date=None,
-        n_beats=330,
+        n_beats=len(values),
         duration_sec=float(rr.duration),
         quality=signal_quality(rr),
-        suggested_type="resting",
+        suggested_type=protocol,
         reason="",
     )
 
 
-def _import(repo, user_id: str, day: date, seed: int, *, replace: bool = False):
-    recording = _recording(seed)
-    features = analyse_resting(recording)
-    return record_resting(repo, user_id, day, recording, features, replace=replace)
+def _import(
+    repo,
+    user_id: str,
+    day: date,
+    seed: int,
+    *,
+    replace: bool = False,
+    protocol: str = "resting",
+):
+    recording = _recording(seed, protocol)
+    analysis = analyse_recording(protocol, recording)
+    return record_measurement(
+        repo, user_id, protocol, day, recording, analysis, replace=replace
+    )
 
 
 def test_imports_give_the_scores_of_a_full_reprocessing(repo: HRVRepository) -> None:
@@ -227,6 +241,79 @@ def test_second_import_of_a_day_changes_nothing(repo: HRVRepository) -> None:
     assert list(kept) == list(rr)
     (raw,) = repo.list_raw_sessions(user_id)
     assert raw["source_file"] is None
+
+
+def test_orthostatic_imports_give_the_scores_of_a_full_reprocessing(
+    repo: HRVRepository,
+) -> None:
+    """Same for the tests, main measurement here, beside resting ones."""
+    user_id, start = str(uuid.uuid4()), date(2026, 1, 1)
+    days = [start + timedelta(days=i) for i in range(12)]
+    save_profile(repo, user_id, ProfileValues(primary_protocol="orthostatic"))
+    repo.save_training_session(user_id, days[10].isoformat(), 60)
+    for i, day in enumerate(days):
+        _import(repo, user_id, day, seed=100 + i)
+        if i != 3:
+            _import(repo, user_id, day, seed=i, protocol="orthostatic")
+    resting = repo.load_features(user_id)
+    before = {t.date: t for t in repo.load_orthostatic(user_id)}
+
+    _import(repo, user_id, days[3], seed=3, protocol="orthostatic")
+    _, replaced = _import(
+        repo, user_id, days[5], seed=1000, protocol="orthostatic", replace=True
+    )
+    assert replaced
+
+    after = {t.date: t for t in repo.load_orthostatic(user_id)}
+    last = str(days[11])
+    assert len(after) == 12
+    # repr: a value that cannot be computed (NaN) is not equal to itself
+    assert repr(before[str(days[2])]) == repr(after[str(days[2])])
+    assert before[last].readiness_score != after[last].readiness_score
+    assert before[last].score == after[last].score
+    assert repo.load_features(user_id) == resting
+    (session,) = repo.load_training_sessions(user_id)
+    assert session["trimp"] is not None
+    report = reprocess_sessions(repo, user_id, dry_run=True)
+    assert {s.status for s in report.sessions} == {"unchanged"}
+    assert len(report.sessions) == 25
+
+
+@pytest.mark.parametrize("protocol", ["resting", "orthostatic"])
+def test_failed_import_leaves_nothing(
+    repo: HRVRepository, monkeypatch: pytest.MonkeyPatch, protocol: str
+) -> None:
+    """An error at the last step: everything already written is undone."""
+    user_id = str(uuid.uuid4())
+    save_profile(repo, user_id, ProfileValues(primary_protocol=protocol))
+    for day in range(1, 9):
+        _import(repo, user_id, date(2026, 1, day), seed=day, protocol=protocol)
+    repo.save_training_session(user_id, "2026-01-08", 60)
+    repo._conn.commit()
+
+    def state() -> list[str]:
+        # repr: a value that cannot be computed (NaN) is not equal to itself
+        return [
+            repr(load(user_id))
+            for load in (
+                repo.load_features,
+                repo.load_orthostatic,
+                repo.list_raw_sessions,
+                repo.load_training_sessions,
+            )
+        ]
+
+    def fail(*_args: object, **_fields: object) -> None:
+        raise psycopg2.OperationalError("connection lost")
+
+    before = state()
+    monkeypatch.setattr(repo, "update_training_session", fail)
+    with pytest.raises(psycopg2.OperationalError):
+        _import(repo, user_id, date(2026, 1, 2), 99, protocol=protocol, replace=True)
+    assert state() != before  # written, not committed
+    repo._conn.rollback()  # what leaving the ``with`` block does on an error
+
+    assert state() == before
 
 
 def test_user_lock_makes_the_second_request_wait() -> None:
