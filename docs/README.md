@@ -18,7 +18,7 @@ Cette documentation est en français. Le [README](../README.md) et le
 | [02 Accords et données personnelles](specs/02_accords-et-donnees.md) | `ACC` | Accords RGPD, suppression du compte, journaux | validée |
 | [03 Fonctionnalités et questionnaire bêta](specs/03_fonctionnalites-beta.md) | `FCT` | Ouvrir ou couper une fonctionnalité, questionnaire | validée |
 | [04 Profil sportif](specs/04_profil-sportif.md) | `PRF` | Mesure principale, méthode de charge, données physiques | validée |
-| [05 Import et mesures](specs/05_import-et-mesures.md) | `IMP` | Aperçu, import, liste, détail, suppression et graphiques des mesures | validée |
+| [05 Import et mesures](specs/05_import-et-mesures.md) | `IMP` | Aperçu, import (dont Garmin), liste, détail, suppression et graphiques des mesures | validée |
 
 ### Comment les lire
 

@@ -317,8 +317,8 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 
 | Method | Endpoint | Access | Description |
 |--------|----------|--------|-------------|
-| POST   | `/v1/imports/preview` | approved, feature `import.polar` | Say what a recording file holds (form field `file`). Nothing is recorded |
-| POST   | `/v1/imports` | approved, feature `import.polar`, required agreements given | Analyse and record a measurement (form fields `file`, `protocol`, `date`, `replace`) → `201`, or `200` if it replaced one |
+| POST   | `/v1/imports/preview` | approved, feature of the format | Say what a recording file holds (form field `file`). Nothing is recorded |
+| POST   | `/v1/imports` | approved, feature of the format, required agreements given | Analyse and record a measurement (form fields `file`, `protocol`, `date`, `replace`) → `201`, or `200` if it replaced one |
 
 **Preview**
 
@@ -334,12 +334,20 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 }
 ```
 
-- **Files.** Text with one RR interval (ms) per line, or CSV with an RR column (Polar, Elite HRV). The format is recognised from the content, not from the extension.
+- **Files.** Text with one RR interval (ms) per line, CSV with an RR column (Polar, Elite HRV, Garmin export), or a FIT activity (`garmin_fit`: Garmin, training apps). The format is recognised from the content, not from the extension.
+- **Features.** `import.polar` opens text and CSV files, `import.garmin_fit` FIT files. The format is told from the first bytes, before the file is read: a closed one answers `403 feature_disabled`.
 - **Type.** `resting`, `orthostatic`, `workout` or `unknown`: a suggestion for the user to confirm. `reason` is cardiolab's sentence, in English.
 - **Date.** `null` when the file does not say it, never today's date: the front asks the user.
 - **Quality.** Computed once the artefacts are corrected. `artifact_pct` is the share of corrected beats.
 - **Nothing is kept.** The file is erased as soon as it is read, even after an error; its name is neither logged nor returned. The front sends it again to import it.
 - **Limits.** `IMPORT_MAX_SIZE_MB`, and 10,000 lines (about 2.5 h at rest) because the analysis time grows with the number of beats. The front should check the size first: when the API refuses a large file before its end, a browser may report a network error instead of the `413`.
+
+**FIT files** (Garmin)
+
+- **RR intervals.** A watch writes them only with HRV logging on and a chest strap. Without them, an activity that is not a workout answers `422 no_rr_intervals`: the front explains the setting.
+- **Workouts.** An activity with a sport (running, cycling…) is described by the preview (`suggested_type` `workout`; `n_beats` 0 and `quality` `null` without RR), and refused by the import: `422 workout_not_supported`. Workouts come in 0.6.0. An activity without a precise sport (`training`, breathing, other) is judged on its beats.
+- **Date.** The start of the activity, in UTC: the user confirms it.
+- **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitparse`, through `cardiolab[garmin]`) takes about 5 s per MB, and a 30-minute measurement is under 100 KB. One FIT file is read at a time. A damaged file answers `422 unreadable_file`, never `500`.
 
 **Import**
 
