@@ -10,6 +10,7 @@ import math
 import re
 import shutil
 import tempfile
+import warnings
 from dataclasses import dataclass
 from datetime import date
 from typing import BinaryIO
@@ -21,6 +22,11 @@ from cardiolab.sensors_tools import (
     inspect_recording,
 )
 from cardiolab.signals.quality import SignalQuality, signal_quality
+from cardiolab.signals.rr import PhysiologicalWarning
+
+# These warnings quote values of the recording (duration, artefacts…): Python
+# would write health data to the logs.
+warnings.filterwarnings("ignore", category=PhysiologicalWarning)
 
 # Formats of cardiolab the API imports (Polar, Elite HRV, CSV with an RR column)
 SUPPORTED_FORMATS = frozenset({"rr_text", "rr_csv"})
@@ -39,6 +45,9 @@ _MESSAGES = {
     "no_rr_intervals": "The file holds no RR intervals",
     "recording_too_short": "The recording is too short to be analysed",
     "unusable_signal": "The signal is not a usable heart rhythm",
+    "phases_not_detected": (
+        "No change of position found, or a lying or standing phase under 4 minutes"
+    ),
     "recording_too_long": "The recording is too long to be a measurement",
 }
 

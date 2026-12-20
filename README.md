@@ -54,7 +54,7 @@ Available today (v0.3.0):
 - **E-mails**: account opened, request not accepted, registration open again; new request for the administrator.
 - **Feature flags**.
 
-[Importing a resting measurement](#file-import) is available. The other HRV endpoints (measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
+[Importing a measurement](#file-import), at rest or orthostatic, is available. The other HRV endpoints (measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
 
 The functional specifications (numbered rules), the manual test procedures and the development guide are in [docs/](docs/README.md), in French.
 
@@ -341,11 +341,32 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 }
 ```
 
-- **Fields.** `protocol` is `resting`; `date` is `YYYY-MM-DD`, not in the future; `replace` is `false` by default. The `Location` header gives the address of the measurement.
-- **One measurement per day.** If the day already has one, the answer is `409 measurement_exists`, with its summary in `detail.measurement`, and nothing is written. The front warns the user, then sends the request again with `replace=true`.
-- **Score.** 0 to 100, compared with the previous days (50 until there are 6 previous days). Adding or replacing a measurement recomputes the scores of the following days, and the training loads built from them, in the same transaction.
+- **Fields.** `protocol` is `resting` or `orthostatic`; `date` is `YYYY-MM-DD`, not in the future; `replace` is `false` by default. The `Location` header gives the address of the measurement.
+- **One measurement per day and protocol.** A resting measurement and an orthostatic test can share a day. If the day already has one of this protocol, the answer is `409 measurement_exists`, with its summary in `detail.measurement`, and nothing is written. The front warns the user, then sends the request again with `replace=true`.
+- **Score.** Readiness, 0 to 100, compared with the previous days of the same protocol (50 until there are 6 previous days). Adding or replacing a measurement recomputes the scores of the following days, and the training loads built from them, in the same transaction.
 - **What is stored.** The results and the RR intervals. The file and its name are not.
-- **Length.** From 1 minute to 2,000 beats (about 30 minutes): the memory used by the analysis grows with the square of the number of beats. One analysis runs at a time.
+- **Length.** At rest, 1 minute at least. 2,000 beats at most (about 30 minutes). One analysis runs at a time.
+
+**Orthostatic test**: about 5 minutes lying, then 5 minutes standing, in one recording.
+
+```json
+{
+  "protocol": "orthostatic",
+  "date": "2026-12-20",
+  "score": 62.4,
+  "standing_score": 74.5,
+  "hr_rise": {"bpm": 24.3, "level": "usual", "low_below": 5, "high_above": 30},
+  "supine": {"duration_sec": 315.0, "mean_hr": 56.2, "rmssd": 78.1, "quality": {"grade": "good", "artifact_pct": 0.0}},
+  "transition": {"duration_sec": 14.0, "peak_hr": 92.0},
+  "standing": {"duration_sec": 280.0, "mean_hr": 80.5, "rmssd": 14.2, "quality": {"grade": "good", "artifact_pct": 0.0}},
+  "duration_sec": 609.0,
+  "quality": {"grade": "good", "artifact_pct": 0.0}
+}
+```
+
+- **Change of position.** Found by cardiolab: the heart rate rises by at least 10 bpm and stays higher. Without it, or with a lying or standing phase under 4 minutes: `422 phases_not_detected`.
+- **Two scores.** `score` is the readiness, from the lying phase compared with the previous tests. `standing_score` is the response to standing and depends on no other day.
+- **Reference.** `hr_rise.level` is `low`, `usual` or `high`, with its limits. It is not a diagnosis: the front explains it, and no medical interpretation is returned.
 
 ### Administration
 
@@ -407,7 +428,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
 | Uploaded file over `IMPORT_MAX_SIZE_MB` | 413 | `file_too_large` (+ `max_size_mb`) |
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
-| Importing with a future date; recording under 1 minute; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `unusable_signal` |
+| Importing with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
 | File of an unknown or unsupported format; empty or damaged; without RR intervals; too long | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |

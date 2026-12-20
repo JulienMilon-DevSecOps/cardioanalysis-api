@@ -1,8 +1,10 @@
-"""Recording of the resting measurements.
+"""Recording of the measurements: at rest, and orthostatic tests.
 
-One measurement per user, day and protocol. The score of a day compares it
-with the previous days: adding or replacing a measurement therefore changes
-the scores of the following days, recomputed here in the same transaction.
+One measurement per user, day and protocol. The readiness score of a day
+compares it with the previous days: adding or replacing a measurement
+therefore changes the scores of the following days, recomputed here in the
+same transaction. An orthostatic test is compared through its lying phase,
+with the previous tests only.
 
 No formula here: every value comes from cardiolab, and the result is the one
 of its full reprocessing (``reprocess_sessions``), which would analyse again
@@ -16,12 +18,14 @@ from __future__ import annotations
 
 import threading
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from cardiolab.analytics.baseline import Baseline
-from cardiolab.analytics.scoring import session_score
+from cardiolab.analytics.scoring import orthostatic_readiness_score, session_score
 from cardiolab.analytics.training_load import session_load
 from cardiolab.database import analyse_session
-from cardiolab.database.repository import HRVRepository
+from cardiolab.database.repository import HRVRepository, OrthostaticRecord
+from cardiolab.protocols.orthostatic import OrthostaticResult
 from cardiolab.protocols.resting import HRVFeatures
 from cardiolab.sensors_tools import Recording
 from cardiolab.sensors_tools.inspect import MIN_RESTING_SEC
@@ -29,19 +33,29 @@ from cardiolab.sensors_tools.inspect import MIN_RESTING_SEC
 from app.services.imports import RecordingRefusedError
 
 RESTING = "resting"
+ORTHOSTATIC = "orthostatic"
 
-# The memory of the analysis (Lomb-Scargle spectrum) grows with the square of the number
-# of beats: 0.4 GB for 2,000 beats (30 min at rest), 1.5 GB for 4,000.
-MAX_RESTING_BEATS = 2_000
+# About 30 min at rest. The analysis time grows with the number of beats:
+# under a second for 2,000.
+MAX_BEATS = 2_000
 
-# One analysis at a time, for the same reason
+# Rise of the heart rate on standing (bpm): under the first value it is low,
+# over the second it is high. A reference shown to the user, not a diagnosis.
+HR_RISE_LOW = 5
+HR_RISE_HIGH = 30
+
+# One analysis at a time: it uses a whole processor core
 _analysis_slot = threading.Lock()
+
+# What cardiolab computes from a recording, and what it reads back
+Analysis = HRVFeatures | OrthostaticResult
+Measurement = HRVFeatures | OrthostaticRecord
 
 
 class MeasurementExistsError(Exception):
     """A measurement is already recorded for this day; nothing is written."""
 
-    def __init__(self, existing: HRVFeatures) -> None:
+    def __init__(self, existing: Measurement) -> None:
         """Keep the recorded measurement, to show it before a replacement."""
         super().__init__("A measurement is already recorded for this day")
         self.existing = existing
@@ -56,16 +70,30 @@ def is_future(day: date, now: datetime | None = None) -> bool:
     return day > ((now or datetime.now(UTC)) + timedelta(hours=14)).date()
 
 
-def analyse_resting(recording: Recording) -> HRVFeatures:
-    """Compute the metrics of a resting measurement; its score is not set yet.
+def hr_rise_level(rise: float) -> Literal["low", "usual", "high"]:
+    """Place the rise of the heart rate on standing against the references."""
+    if rise < HR_RISE_LOW:
+        return "low"
+    return "high" if rise > HR_RISE_HIGH else "usual"
+
+
+def analyse_recording(protocol: str, recording: Recording) -> Analysis:
+    """Compute the metrics of a measurement; its readiness score is not set yet.
 
     Raises:
-        RecordingRefusedError: ``recording_too_short``, ``recording_too_long``
-            or ``unusable_signal`` (no plausible beats, or a flat signal).
+        RecordingRefusedError: ``recording_too_long`` or ``unusable_signal``
+            (no plausible beats, or a flat signal); ``recording_too_short``
+            at rest; ``phases_not_detected`` for an orthostatic test.
 
     """
-    if recording.n_beats > MAX_RESTING_BEATS:
+    if recording.n_beats > MAX_BEATS:
         raise RecordingRefusedError("recording_too_long")
+    if protocol == ORTHOSTATIC:
+        return _analyse_orthostatic(recording)
+    return _analyse_resting(recording)
+
+
+def _analyse_resting(recording: Recording) -> HRVFeatures:
     if recording.duration_sec < MIN_RESTING_SEC:
         raise RecordingRefusedError("recording_too_short")
     try:
@@ -81,15 +109,40 @@ def analyse_resting(recording: Recording) -> HRVFeatures:
     return features
 
 
-def record_resting(
+def _analyse_orthostatic(recording: Recording) -> OrthostaticResult:
+    try:
+        with _analysis_slot:
+            result = analyse_session(ORTHOSTATIC, recording.rr)
+    except ValueError as exc:
+        # No rise of the heart rate, or a lying or standing phase under 4 min
+        raise RecordingRefusedError("phases_not_detected") from exc
+    phases = result.phases
+    if 0 in (phases.supine.features.rmssd, phases.standing.features.rmssd):
+        raise RecordingRefusedError("unusable_signal")
+    # Response to standing: unlike readiness, it depends on no other day
+    result.score = session_score(ORTHOSTATIC, result)
+    return result
+
+
+def load_measurement(
+    repo: HRVRepository, user_id: str, protocol: str, day: date
+) -> Measurement | None:
+    """Return the measurement of a day, or ``None``."""
+    if protocol == ORTHOSTATIC:
+        return repo.load_orthostatic_for_date(user_id, day.isoformat())
+    return repo.load_features_for_date(user_id, day.isoformat())
+
+
+def record_measurement(
     repo: HRVRepository,
     user_id: str,
+    protocol: str,
     day: date,
     recording: Recording,
-    features: HRVFeatures,
+    analysis: Analysis,
     *,
     replace: bool,
-) -> tuple[HRVFeatures, bool]:
+) -> tuple[Measurement, bool]:
     """Store a measurement and its RR intervals, then score it and the next ones.
 
     Call it under ``user_lock``: two imports at the same time would both find
@@ -99,41 +152,56 @@ def record_resting(
         The stored measurement, and whether it replaced another one.
 
     Raises:
-        MeasurementExistsError: The day has a measurement and ``replace`` is
-            false.
+        MeasurementExistsError: The day has a measurement of this protocol and
+            ``replace`` is false.
 
     """
     iso = day.isoformat()
-    existing = repo.load_features_for_date(user_id, iso)
+    existing = load_measurement(repo, user_id, protocol, day)
     if existing is not None and not replace:
         raise MeasurementExistsError(existing)
+    main = analysis.phases.supine.features if protocol == ORTHOSTATIC else analysis
     repo.save_raw_session(
         recording.rr,
         user_id=user_id,
         date=iso,
-        protocol=RESTING,
+        protocol=protocol,
         source_file=None,  # never kept: it may name a person
         device="unknown",
-        metadata={"method": features.method},
+        metadata={"method": main.method},
     )
-    features.date = iso
-    repo.save_features(features, user_id=user_id)
-    rescore_resting(repo, user_id, since=day)
-    return repo.load_features_for_date(user_id, iso), existing is not None
+    if protocol == ORTHOSTATIC:
+        repo.save_orthostatic(analysis, user_id=user_id, date=iso)
+    else:
+        analysis.date = iso
+        repo.save_features(analysis, user_id=user_id)
+    rescore(repo, user_id, protocol, since=day)
+    return load_measurement(repo, user_id, protocol, day), existing is not None
 
 
-def rescore_resting(repo: HRVRepository, user_id: str, since: date) -> None:
-    """Recompute the scores from ``since`` on, then the loads that use them.
+def rescore(repo: HRVRepository, user_id: str, protocol: str, since: date) -> None:
+    """Recompute the readiness from ``since`` on, then the loads that use it.
 
     The metrics do not change, so the RR intervals are not analysed again.
     Like cardiolab's reprocessing, measurements stored without RR intervals
     keep their score but still count in the comparison.
     """
     first = since.isoformat()
-    with_rr = {row["date"] for row in repo.list_raw_sessions(user_id, RESTING)}
+    with_rr = {row["date"] for row in repo.list_raw_sessions(user_id, protocol)}
+    rescore_protocol = (
+        _rescore_orthostatic if protocol == ORTHOSTATIC else _rescore_resting
+    )
+    scores = {first: None} | rescore_protocol(repo, user_id, first, with_rr)
+    _update_training_loads(repo, user_id, protocol, scores)
+
+
+def _rescore_resting(
+    repo: HRVRepository, user_id: str, first: str, with_rr: set[str]
+) -> dict[str, float | None]:
+    """Store the new scores; return those of every day from ``first`` on."""
     history: list[HRVFeatures] = []
     changed: list[HRVFeatures] = []
-    scores: dict[str, float | None] = {first: None}
+    scores: dict[str, float | None] = {}
     for features in repo.load_features(user_id):
         day = str(features.date)[:10]
         if day >= first:
@@ -148,22 +216,45 @@ def rescore_resting(repo: HRVRepository, user_id: str, since: date) -> None:
         history.append(features)
     if changed:
         repo.save_features(changed, user_id=user_id)
-    _update_training_loads(repo, user_id, scores)
+    return scores
+
+
+def _rescore_orthostatic(
+    repo: HRVRepository, user_id: str, first: str, with_rr: set[str]
+) -> dict[str, float | None]:
+    """Do the same for the tests, compared through their lying phase."""
+    history: list[HRVFeatures] = []
+    changed: dict[str, float] = {}
+    scores: dict[str, float | None] = {}
+    for test in repo.load_orthostatic(user_id):
+        day = str(test.date)[:10]
+        if day >= first:
+            scores[day] = test.readiness_score
+            if day in with_rr:
+                score = orthostatic_readiness_score(
+                    test.supine, Baseline.from_features(history)
+                )
+                if score != test.readiness_score:
+                    scores[day] = changed[day] = score
+        history.append(test.supine)
+    if changed:
+        repo.update_orthostatic_readiness(user_id, changed)
+    return scores
 
 
 def _update_training_loads(
-    repo: HRVRepository, user_id: str, scores: dict[str, float | None]
+    repo: HRVRepository, user_id: str, protocol: str, scores: dict[str, float | None]
 ) -> None:
     """Recompute the loads derived from the score of their day.
 
-    Only for users whose loads come from the resting measurement; without a
+    Only for users whose main measurement is this protocol; without a
     profile the loads are left untouched, as cardiolab does.
     """
     profile = repo.load_user_profile(user_id)
     if (
         not profile
         or (profile.get("load_method") or "hrv") != "hrv"
-        or (profile.get("primary_protocol") or RESTING) != RESTING
+        or (profile.get("primary_protocol") or RESTING) != protocol
     ):
         return
     for session in repo.load_training_sessions(user_id):

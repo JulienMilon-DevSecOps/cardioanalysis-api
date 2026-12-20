@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from cardiolab.database.repository import OrthostaticRecord
 from cardiolab.protocols.resting import HRVFeatures
 
 from app.services.accounts import (
@@ -693,6 +694,7 @@ class FakeHRVRepository:
         self.profiles: dict[str, dict] = {}
         self.sessions: dict[str, list[dict]] = {}
         self.features: dict[tuple[str, str], HRVFeatures] = {}
+        self.orthostatic: dict[tuple[str, str], OrthostaticRecord] = {}
         self.raw: dict[tuple[str, str, str], dict] = {}
 
     def __enter__(self) -> "FakeHRVRepository":
@@ -760,3 +762,55 @@ class FakeHRVRepository:
         """Return a copy of the results of a day, or ``None``."""
         item = self.features.get((user_id, date))
         return replace(item) if item else None
+
+    def save_orthostatic(self, result, user_id: str, date: str) -> None:
+        """Replace the test of a day; its RR intervals are not kept in it."""
+        supine, transition, standing = (
+            result.phases.supine,
+            result.phases.transition,
+            result.phases.standing,
+        )
+        self.orthostatic[(user_id, date)] = OrthostaticRecord(
+            date=date,
+            supine=replace(supine.features, date=date, duration=supine.duration_sec),
+            standing=replace(
+                standing.features, date=date, duration=standing.duration_sec
+            ),
+            transition_features=transition.features,
+            transition_start_sec=transition.start_sec,
+            transition_end_sec=transition.end_sec,
+            transition_duration_sec=transition.duration_sec,
+            transition_delta_hr=transition.delta_hr,
+            transition_peak_hr=transition.peak_hr,
+            hr_response=result.hr_response,
+            lf_hf_ratio_change=result.lf_hf_ratio_change,
+            hf_response_pct=result.hf_response_pct,
+            hf_hr_pct_change=result.hf_hr_pct_change,
+            lf_hr_pct_change=result.lf_hr_pct_change,
+            delta_rmssd=result.delta_rmssd,
+            interpretation=result.interpretation,
+            score=result.score,
+            quality=result.quality,
+            readiness_score=result.readiness_score,
+        )
+
+    def load_orthostatic(self, user_id: str) -> list[OrthostaticRecord]:
+        """Return copies of the tests, oldest first."""
+        return [
+            replace(item)
+            for (user, _), item in sorted(self.orthostatic.items())
+            if user == user_id
+        ]
+
+    def load_orthostatic_for_date(
+        self, user_id: str, date: str
+    ) -> OrthostaticRecord | None:
+        """Return a copy of the test of a day, or ``None``."""
+        item = self.orthostatic.get((user_id, date))
+        return replace(item) if item else None
+
+    def update_orthostatic_readiness(self, user_id: str, scores: dict) -> int:
+        """Change only the readiness of the given days."""
+        for day, score in scores.items():
+            self.orthostatic[(user_id, day)].readiness_score = score
+        return len(scores)

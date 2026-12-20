@@ -24,7 +24,15 @@ from fastapi.encoders import jsonable_encoder
 
 from app.dependencies import get_db, require_agreements, require_feature
 from app.schemas.imports import ImportPreviewResponse, RecordingQuality
-from app.schemas.measurements import MeasurementProtocol, MeasurementSummary
+from app.schemas.measurements import (
+    HeartRateRise,
+    MeasurementProtocol,
+    MeasurementSummary,
+    OrthostaticSummary,
+    PhaseSummary,
+    RestingSummary,
+    TransitionSummary,
+)
 from app.services.accounts import Account
 from app.services.db import get_repository, user_lock
 from app.services.imports import (
@@ -33,10 +41,13 @@ from app.services.imports import (
     read_recording,
 )
 from app.services.measurements import (
+    HR_RISE_HIGH,
+    HR_RISE_LOW,
     MeasurementExistsError,
-    analyse_resting,
+    analyse_recording,
+    hr_rise_level,
     is_future,
-    record_resting,
+    record_measurement,
 )
 from app.uploads import LimitedUploadRoute, check_file_size
 
@@ -57,17 +68,59 @@ def _finite(value: float | None) -> float | None:
     return value if value is not None and math.isfinite(value) else None
 
 
-def _summary(protocol: MeasurementProtocol, day: Date, features) -> MeasurementSummary:
-    quality = features.quality
-    return MeasurementSummary(
+def _quality(quality) -> RecordingQuality | None:
+    return quality and RecordingQuality(
+        grade=quality.grade, artifact_pct=quality.artifact_pct
+    )
+
+
+def _phase(features) -> PhaseSummary:
+    return PhaseSummary(
+        duration_sec=_finite(features.duration),
+        mean_hr=_finite(features.mean_hr),
+        rmssd=_finite(features.rmssd),
+        quality=_quality(features.quality),
+    )
+
+
+def _summary(protocol: MeasurementProtocol, day: Date, stored) -> MeasurementSummary:
+    if protocol == "orthostatic":
+        return _orthostatic_summary(day, stored)
+    return RestingSummary(
         protocol=protocol,
         date=day,
-        score=_finite(features.score),
-        rmssd=_finite(features.rmssd),
-        mean_hr=_finite(features.mean_hr),
-        duration_sec=_finite(features.duration),
-        quality=quality
-        and RecordingQuality(grade=quality.grade, artifact_pct=quality.artifact_pct),
+        score=_finite(stored.score),
+        rmssd=_finite(stored.rmssd),
+        mean_hr=_finite(stored.mean_hr),
+        duration_sec=_finite(stored.duration),
+        quality=_quality(stored.quality),
+    )
+
+
+def _orthostatic_summary(day: Date, test) -> OrthostaticSummary:
+    supine, standing = _phase(test.supine), _phase(test.standing)
+    transition = TransitionSummary(
+        duration_sec=_finite(test.transition_duration_sec),
+        peak_hr=_finite(test.transition_peak_hr),
+    )
+    durations = [p.duration_sec for p in (supine, transition, standing)]
+    rise = _finite(test.hr_response)
+    return OrthostaticSummary(
+        protocol="orthostatic",
+        date=day,
+        score=_finite(test.readiness_score),
+        standing_score=_finite(test.score),
+        hr_rise=HeartRateRise(
+            bpm=rise,
+            level=None if rise is None else hr_rise_level(rise),
+            low_below=HR_RISE_LOW,
+            high_above=HR_RISE_HIGH,
+        ),
+        supine=supine,
+        transition=transition,
+        standing=standing,
+        duration_sec=None if None in durations else sum(durations),
+        quality=_quality(test.quality),
     )
 
 
@@ -98,9 +151,7 @@ def preview_import(
         date=preview.date,
         n_beats=preview.n_beats,
         duration_sec=preview.duration_sec,
-        quality=RecordingQuality(
-            grade=preview.quality.grade, artifact_pct=preview.quality.artifact_pct
-        ),
+        quality=_quality(preview.quality),
     )
 
 
@@ -119,9 +170,12 @@ def import_measurement(
     response: Response,
     replace: Annotated[bool, Form()] = False,
 ) -> MeasurementSummary:
-    """Analyse and record a resting measurement: 201, with its address.
+    """Analyse and record a measurement: 201, with its address.
 
-    One measurement per day: if the day has one, the answer is 409
+    ``protocol`` is ``resting`` or ``orthostatic``: about 5 minutes lying, then
+    5 minutes standing, in a single recording. The answer depends on it.
+
+    One measurement per day and protocol: if the day has one, the answer is 409
     ``measurement_exists`` with its summary (``measurement``) and nothing is
     written. Send the request again with ``replace=true``, once the user has
     confirmed, to replace it: 200.
@@ -130,21 +184,27 @@ def import_measurement(
     stored with the results; the file and its name are not.
 
     Refusals: 403 ``consent_required``; 413 ``file_too_large``; 422
-    ``future_date``, ``recording_too_short``, ``unusable_signal`` and those of
-    the preview.
+    ``future_date``, ``recording_too_short``, ``phases_not_detected``,
+    ``unusable_signal`` and those of the preview.
     """
     check_file_size(file)
     if is_future(day):
         raise _refused("future_date", "The date is in the future")
     try:
         _, recording = read_recording(file.file)
-        features = analyse_resting(recording)
+        analysis = analyse_recording(protocol, recording)
     except RecordingRefusedError as exc:
         raise _refused(exc.code, str(exc)) from exc
     try:
         with user_lock(conn, account.user_id), get_repository() as repo:
-            stored, replaced = record_resting(
-                repo, account.user_id, day, recording, features, replace=replace
+            stored, replaced = record_measurement(
+                repo,
+                account.user_id,
+                protocol,
+                day,
+                recording,
+                analysis,
+                replace=replace,
             )
     except MeasurementExistsError as exc:
         raise HTTPException(

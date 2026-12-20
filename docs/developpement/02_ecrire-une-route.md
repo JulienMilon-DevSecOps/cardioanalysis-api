@@ -85,7 +85,7 @@ d'après `code`. Le message est en anglais et sert au diagnostic. La liste des c
 |---|---|
 | Transaction | Une méthode d'écriture fait `commit` à la fin, ou `rollback` puis `raise` en cas d'erreur. Le journal s'écrit dans la même transaction |
 | Concurrence | Lire puis écrire la même ligne : `SELECT … FOR UPDATE` |
-| Données de santé | `with user_lock(conn, user_id), get_repository() as repo:`, dans cet ordre. Après un ajout, un remplacement ou une suppression : `rescore_resting(repo, user_id, since=jour)` |
+| Données de santé | `with user_lock(conn, user_id), get_repository() as repo:`, dans cet ordre. Après un ajout, un remplacement ou une suppression : `rescore(repo, user_id, protocole, since=jour)` |
 | SQL | Valeurs en paramètres (`%s`), noms de tables avec `psycopg2.sql.Identifier`. Jamais de f-string |
 | Journaux | Ni identifiant, ni e-mail, ni jeton, ni secret, ni donnée de santé |
 | Administration | Aucune donnée de santé dans les réponses ni dans le journal |
