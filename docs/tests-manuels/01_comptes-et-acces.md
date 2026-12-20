@@ -105,7 +105,7 @@ for _ in $(seq 35); do curl -s -o /dev/null -w '%{http_code}\n' $API/v1/public/r
 reglage_remettre registration                # UPDATE 1
 compte_supprimer; admin_supprimer            # 204 et 0 compte restant, deux fois
 sql "DELETE FROM cardioanalysis.waitlist WHERE email IN ('$A1', '$A2')"
-mails_vider; api_stop; stack_stop            # aucun conteneur « identity » dans la liste
+mails_vider; api_stop; stack_stop            # 0 service encore démarré
 ```
 
 ## Dernier passage

@@ -7,10 +7,42 @@ dans Mailpit (`http://localhost:8025`), quel que soit le fichier `.env`.
 ## Il faut
 
 - Docker, `uv`, `curl` et `bash`.
-- Une stack PostgreSQL et Keycloak, dans le dossier indiqué par `IDENTITY_DIR`
-  (voir [Getting started](../../README.md#getting-started-local)), avec le client Keycloak
-  `cardioanalysis-dev` activé. La stack du mainteneur est dans un dépôt privé.
-- Le fichier `.env` de l'API et les migrations appliquées sur la base locale.
+- Votre propre stack locale : PostgreSQL, Keycloak et Mailpit (ci-dessous).
+- Le fichier `.env` de l'API et les migrations appliquées sur la base locale
+  (voir [Getting started](../../README.md#getting-started-local)).
+
+### Votre stack locale
+
+Le projet ne fournit pas de stack. Indiquez le dossier de votre fichier Docker Compose dans
+le `.env` de l'API :
+
+```bash
+IDENTITY_DIR="../ma-stack-locale"     # relatif à la racine du projet, ou absolu
+IDENTITY_ENV_FILE=".env"              # fichier de variables, dans ce dossier
+```
+
+Elle doit contenir :
+
+| Service | Attendu |
+|---|---|
+| `postgres` | PostgreSQL 17, avec la base et le schéma `cardioanalysis` |
+| `keycloak` | Keycloak 26, avec le realm `cardioanalysis` et ses clients |
+| `mailpit` | SMTP sur le port 1025, page web sur le port 8025 |
+
+Les noms `postgres` et `keycloak` sont obligatoires. En plus des clients décrits dans
+[Getting started](../../README.md#getting-started-local), le realm a un client public
+`cardioanalysis-dev`, avec « Direct access grants » activé. Il est réservé aux tests locaux.
+
+Le fichier de variables de la stack doit définir :
+
+| Variable | Contenu |
+|---|---|
+| `POSTGRES_USER` | Superutilisateur de PostgreSQL |
+| `CARDIOANALYSIS_DB_NAME` | Nom de la base de l'API |
+| `KC_HOSTNAME` | Adresse de Keycloak, par exemple `http://localhost:8080` |
+| `KC_BOOTSTRAP_ADMIN_USERNAME`, `KC_BOOTSTRAP_ADMIN_PASSWORD` | Administrateur de Keycloak |
+| `KC_ADMIN_CLIENT_SECRET` | Secret du client `cardioanalysis-admin`, pour `pytest -m keycloak` |
+| `KC_DEV_CLIENT_ENABLED` | `true`, pour `pytest -m keycloak` |
 
 ## Déroulement
 
@@ -35,6 +67,7 @@ Elles sont dans [fonctions.sh](fonctions.sh).
 | `appel …`, `appel_admin …` | Appeler l'API avec le jeton du compte ou de l'administrateur : réponse, puis statut HTTP |
 | `fonctionnalite <clé> true\|false` | Ouvrir ou fermer une fonctionnalité pour ce compte |
 | `accord <type>` | Donner un accord, par exemple `health_data` |
+| `accords_obligatoires` | Donner les trois accords obligatoires |
 | `mails`, `mails_vider` | Lister et effacer les e-mails reçus |
 | `reglage_garder <clé>`, `reglage_remettre <clé>` | Garder un réglage, puis le remettre |
 | `sql "…"` | Lire la base locale |
@@ -43,6 +76,7 @@ Elles sont dans [fonctions.sh](fonctions.sh).
 
 | Symptôme | Solution |
 |---|---|
+| `IDENTITY_DIR absent ou incorrect` | Corriger `IDENTITY_DIR` dans le `.env` de l'API, puis recharger les fonctions |
 | Réponse `401` | Le jeton a expiré : `jeton` |
 | `Jeton : 0 caractères` | Keycloak n'est pas démarré, ou le client `cardioanalysis-dev` est désactivé |
 | L'API ne démarre pas | Lire le fichier indiqué par `echo $JOURNAL_API` |
