@@ -9,6 +9,7 @@ not returned (spec 05, IMP-31).
 import math
 from datetime import date as Date  # noqa: N812 — a field is named "date"
 
+import numpy as np
 from cardiolab.protocols.resting import HRVFeatures
 
 from app.schemas.imports import RecordingQuality
@@ -17,16 +18,24 @@ from app.schemas.measurements import (
     HrvMetrics,
     MeasurementDetail,
     MeasurementProtocol,
+    MeasurementSeries,
     MeasurementSummary,
     OrthostaticChanges,
     OrthostaticDetail,
     OrthostaticSummary,
+    PhaseLimits,
     PhaseSummary,
+    PoincareSeries,
     RestingDetail,
     RestingSummary,
+    SpectrumSeries,
+    TimeRange,
+    TimeSeries,
     TransitionSummary,
 )
 from app.services.measurements import HR_RISE_HIGH, HR_RISE_LOW, hr_rise_level
+from app.services.series import SPECTRUM_MAX_HZ
+from app.services.series import MeasurementSeries as Series
 
 
 def finite(value: float | None) -> float | None:
@@ -121,4 +130,58 @@ def measurement_detail(
         )
     return RestingDetail(
         **base, spectral_method=stored.method, metrics=_metrics(stored)
+    )
+
+
+_TIME_UNITS = {"rr": "ms", "hr": "bpm"}
+
+
+def _range(segment) -> TimeRange:
+    return TimeRange(start_sec=segment.start_sec, end_sec=segment.end_sec)
+
+
+def series_response(series: Series) -> MeasurementSeries:
+    """Points of a chart, with their exact values and their units."""
+    if series.spectrum is not None:
+        data = series.spectrum.to_dict(fmax=SPECTRUM_MAX_HZ)
+        return SpectrumSeries(
+            kind="spectrum",
+            phase=series.phase,
+            method=data["method"],
+            units={"freqs": "Hz", "psd": "ms²/Hz", "bands": "Hz", "band_powers": "ms²"},
+            freqs=data["freqs"],
+            psd=data["psd"],
+            bands={band.lower(): tuple(lim) for band, lim in data["bands"].items()},
+            band_powers={band.lower(): p for band, p in data["band_powers"].items()},
+        )
+    if series.poincare is not None:
+        cloud = series.poincare
+        return PoincareSeries(
+            kind="poincare",
+            phase=series.phase,
+            units=dict.fromkeys(("rr_n", "rr_n1", "sd1", "sd2", "center"), "ms"),
+            rr_n=[float(v) for v in cloud.rr_n],
+            rr_n1=[float(v) for v in cloud.rr_n1],
+            sd1=finite(cloud.sd1),
+            sd2=finite(cloud.sd2),
+            sd_ratio=finite(cloud.ratio),
+            center=cloud.center,
+        )
+    analysed = series.analysed
+    intervals = np.asarray(analysed.rr.intervals, dtype=float)
+    values = intervals if series.kind == "rr" else 60_000.0 / intervals
+    phases = analysed.phases
+    return TimeSeries(
+        kind=series.kind,
+        units={"t": "s", "values": _TIME_UNITS[series.kind], "corrected_sec": "s"},
+        t=[round(float(t), 3) for t in np.cumsum(intervals) / 1000.0],
+        values=[round(float(v), 2) for v in values],
+        corrected_sec=[round(t, 3) for t in analysed.corrected_sec],
+        duration_sec=float(intervals.sum() / 1000.0),
+        phases=phases
+        and PhaseLimits(
+            supine=_range(phases.supine),
+            transition=_range(phases.transition),
+            standing=_range(phases.standing),
+        ),
     )
