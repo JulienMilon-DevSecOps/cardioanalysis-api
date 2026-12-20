@@ -56,7 +56,7 @@ Available today (v0.3.0):
 
 [Importing a resting measurement](#file-import) is available. The other HRV endpoints (measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
 
-The functional specifications (numbered rules) and the manual test procedures are in [docs/](docs/README.md), in French.
+The functional specifications (numbered rules), the manual test procedures and the development guide are in [docs/](docs/README.md), in French.
 
 ## Architecture
 
@@ -601,7 +601,7 @@ with get_repository() as repo: print(repo.run_migrations() or 'up to date')"
 
 ```bash
 uv run pytest                                    # unit + integration
-uv run pytest -m "not integration"               # unit only, no database
+uv run pytest -m "not integration and not keycloak"   # unit only, no database
 uv run pytest -m keycloak                        # end-to-end, with the real Keycloak
 uv run pytest --cov --cov-report=term-missing    # coverage on app/ (minimum 80 %)
 ```
@@ -627,15 +627,11 @@ uv add --dev <package>                     # add a dev tool
 uv lock --upgrade-package <package> && uv sync   # upgrade one dependency
 ```
 
-Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`. `uv.lock` is committed and never edited by hand.
-
-Conventions:
+The development guide is in [docs/developpement/](docs/README.md#développement), in French: layers, writing a route, migrations, tests, workflow and decisions. In short:
 - Code, docstrings (Google style), README and CHANGELOG are in English.
-- Business errors use `{"detail": {"code", "message"}}`.
-- Logs never contain a user id, e-mail, token or secret.
-- SQL is always parameterised.
 - The user always comes from the token.
-- New business routes depend on `require_feature`.
+- New business routes depend on `require_feature`; those recording health data also on `require_agreements`.
+- Logs never contain a user id, e-mail, token or secret.
 
 
 ## CI/CD and Docker image

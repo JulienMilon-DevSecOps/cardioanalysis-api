@@ -27,6 +27,8 @@ the README, "Database and migrations".
 
 * **`docs/`** (in French): functional specifications with numbered rules, and a manual test page
   for each, run locally with throwaway accounts.
+* **`docs/developpement/`**: development guide (layers, writing a route, authentication,
+  migrations, local environment, tests, workflow, troubleshooting, decisions).
 
 ### Added — Import of a resting measurement
 
