@@ -35,7 +35,7 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 |---|---|---|
 | **IMP-04** | Trois formats sont acceptés : un texte avec un intervalle RR par ligne, un CSV avec une colonne RR, et un fichier `.fit` (Garmin et applications d'entraînement). Le format est reconnu d'après le contenu, pas d'après l'extension. | auto, manuel |
 | **IMP-05** | La taille maximale est de 10 Mo par défaut. Au-delà, la réception s'arrête sans lire la suite. | auto, manuel |
-| **IMP-06** | Un fichier de plus de 10 000 lignes ou de 10 000 battements est refusé, soit environ 2 h 30 au repos, quel que soit son format. Pour un `.fit`, les battements sont comptés une fois le fichier lu, avant le calcul de la qualité. | auto, manuel |
+| **IMP-06** | Un fichier de plus de 10 000 lignes ou de 10 000 battements est refusé, soit environ 2 h 30 au repos, quel que soit son format. Pour un `.fit`, les battements sont comptés pendant la lecture, avant toute analyse (type, phases, qualité). | auto, manuel |
 | **IMP-07** | Le fichier n'est jamais conservé, même après une erreur. Son nom n'est ni enregistré, ni journalisé, ni renvoyé. | auto, manuel |
 
 ### Fichiers Garmin (.fit)

@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * A request waits 10 s at most for the FIT reader, then answers `503 import_busy` with
   `Retry-After`, instead of holding a worker for as long as the other files take.
 
+### Changed — Beats counted while reading (#51)
+
+* cardiolab 0.15.0: a FIT file of more than 10,000 beats is refused once read, before any
+  analysis (type, phases, quality), and frees the FIT reader sooner. Same answer
+  (`422 recording_too_long`).
+
 ### Security — Text typed by a person (#50)
 
 * The display name, the free answers of the beta survey, the document versions and the

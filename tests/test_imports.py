@@ -264,7 +264,7 @@ class TestRefusals:
     ) -> None:
         """An unexpected error does not leave the file behind either."""
 
-        def crash(path: str):
+        def crash(path: str, max_beats: int | None = None):
             assert Path(path).read_bytes() == _RESTING
             assert Path(path).parent == temp_dir
             raise RuntimeError("bug")
