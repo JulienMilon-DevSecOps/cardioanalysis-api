@@ -7,6 +7,8 @@ by the real ``fitdecode``: no real recording.
 import random
 
 import pytest
+from cardiolab.sensors_tools import RecordingTooLongError
+from cardiolab.sensors_tools import inspect as cardiolab_inspect
 from fastapi.testclient import TestClient
 
 from app.services import imports
@@ -328,6 +330,40 @@ class TestTooManyBeats:
         assert response.status_code == 422
         assert _code(response) == "recording_too_long"
         assert repo.raw == {}
+
+    def test_refused_before_any_analysis(
+        self,
+        client: TestClient,
+        user_id: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The file is refused once read: no type is suggested."""
+
+        def never(*_args: object) -> None:
+            raise AssertionError("the type was suggested")
+
+        monkeypatch.setattr(cardiolab_inspect, "suggest_type", never)
+
+        response = _preview(client, user_id, fit_file(self._LONG))
+
+        assert response.status_code == 422
+        assert _code(response) == "recording_too_long"
+
+    def test_limit_given_to_cardiolab(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """``MAX_FILE_BEATS`` reaches cardiolab; its refusal keeps the API's code."""
+        seen: dict[str, object] = {}
+
+        def too_long(path: str, max_beats: int | None = None) -> None:
+            seen["max_beats"] = max_beats
+            raise RecordingTooLongError("too many beats")
+
+        monkeypatch.setattr(imports, "inspect_recording", too_long)
+
+        with pytest.raises(imports.RecordingRefusedError) as caught:
+            imports._inspect("unused", fit=True)
+
+        assert seen["max_beats"] == imports.MAX_FILE_BEATS
+        assert caught.value.code == "recording_too_long"
 
     def test_limit_included(self, client: TestClient, user_id: str) -> None:
         """Exactly ``MAX_FILE_BEATS`` beats: described."""
