@@ -340,14 +340,14 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Date.** `null` when the file does not say it, never today's date: the front asks the user.
 - **Quality.** Computed once the artefacts are corrected. `artifact_pct` is the share of corrected beats.
 - **Nothing is kept.** The file is erased as soon as it is read, even after an error; its name is neither logged nor returned. The front sends it again to import it.
-- **Limits.** `IMPORT_MAX_SIZE_MB`, and 10,000 lines (about 2.5 h at rest) because the analysis time grows with the number of beats. The front should check the size first: when the API refuses a large file before its end, a browser may report a network error instead of the `413`.
+- **Limits.** `IMPORT_MAX_SIZE_MB`, and 10,000 lines or beats in any format (about 2.5 h at rest, `422 recording_too_long`) because the analysis time grows with the number of beats. The front should check the size first: when the API refuses a large file before its end, a browser may report a network error instead of the `413`.
 
 **FIT files** (Garmin)
 
 - **RR intervals.** A watch writes them only with HRV logging on and a chest strap. Without them, an activity that is not a workout answers `422 no_rr_intervals`: the front explains the setting.
 - **Workouts.** An activity with a sport (running, cycling…) is described by the preview (`suggested_type` `workout`; `n_beats` 0 and `quality` `null` without RR), and refused by the import: `422 workout_not_supported`. Workouts come in 0.6.0. An activity without a precise sport (`training`, breathing, other) is judged on its beats.
 - **Date.** The start of the activity, in UTC: the user confirms it.
-- **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitdecode`, through `cardiolab[garmin]`) takes 4 to 6 s per MB, and a 30-minute measurement is under 100 KB. One FIT file is read at a time. A damaged file answers `422 unreadable_file`, never `500`.
+- **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitdecode`, through `cardiolab[garmin]`) takes 4 to 6 s per MB, and a 30-minute measurement is under 100 KB. The 10,000 beats are counted once the file is read, before the quality. One FIT file is read at a time: a request waits 10 s at most, then answers `503 import_busy` with `Retry-After` (the front tries again). A damaged file answers `422 unreadable_file`, never `500`.
 
 **Import**
 
@@ -532,6 +532,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Consent document versions not configured | 503 | `consent_versions_unavailable` |
 | Survey version not configured, or unknown to the API | 503 | `survey_unavailable` |
 | No SMTP settings when notifying the waiting list | 503 | `mailer_unavailable` |
+| Another FIT file being read for more than 10 s (`Retry-After`) | 503 | `import_busy` |
 | Database unreachable | 503 | — |
 
 **Standard validation format.** An invalid body or parameter answers `422` with `{"detail": [{"type", "loc", "msg", "ctx"}]}`, one item per error: `loc` is the place of the field (`["body", "weight_kg"]`), `ctx` gives the limits of the schema only (`{"le": 300}`, `{"max_length": 50}`) and is left out without them. The value sent is never repeated, as it may be health data, and nothing is logged (`app/validation.py`). `NaN` and `Infinity` are refused like any invalid value.

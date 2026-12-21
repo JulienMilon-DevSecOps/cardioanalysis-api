@@ -43,6 +43,9 @@ FIT_FEATURE = "import.garmin_fit"
 FIT_MAX_MB = 1
 FIT_MAX_BYTES = FIT_MAX_MB * 1024 * 1024
 _fit_slot = threading.Lock()
+# A request waits this long for the FIT reader, then the API answers busy: a
+# waiting request holds a worker, so the wait must end.
+FIT_WAIT_SEC = 10
 _FIT_SIGNATURE = b".FIT"
 
 # The analysis time grows with the number of beats (about 0.2 ms each), not
@@ -50,6 +53,9 @@ _FIT_SIGNATURE = b".FIT"
 MAX_LINES = 10_000
 # Same limit for files with several values per line
 MAX_NUMBERS = 10 * MAX_LINES
+# Same limit in beats, for every format: a FIT file is binary, so its beats are
+# only known once read. Checked before the quality, which costs as much again.
+MAX_FILE_BEATS = MAX_LINES
 
 _BINARY_SAMPLE_BYTES = 4096
 
@@ -74,6 +80,15 @@ class RecordingRefusedError(ValueError):
         """Keep the code; the message never quotes the file."""
         super().__init__(_MESSAGES[code])
         self.code = code
+
+
+class ImportBusyError(RuntimeError):
+    """The FIT reader stayed busy for :data:`FIT_WAIT_SEC`; try again later."""
+
+    def __init__(self) -> None:
+        """Keep the wait to suggest, for the answer."""
+        super().__init__("Another file is being read, try again in a moment")
+        self.retry_after = FIT_WAIT_SEC
 
 
 class FileTooLargeError(ValueError):
@@ -132,6 +147,7 @@ def preview_recording(file: BinaryIO) -> RecordingPreview:
         RecordingRefusedError: ``unsupported_format``, ``unreadable_file``,
             ``no_rr_intervals`` or ``recording_too_long``.
         FileTooLargeError: A FIT file over :data:`FIT_MAX_BYTES`.
+        ImportBusyError: The FIT reader stayed busy for :data:`FIT_WAIT_SEC`.
 
     """
     fmt, recording = read_recording(file)
@@ -150,11 +166,12 @@ def read_recording(file: BinaryIO) -> tuple[str, Recording]:
     """Return the format and the recording of a file, which is then erased.
 
     The recording has RR intervals, except a FIT workout recorded without
-    them (``suggested_type`` ``workout``).
+    them (``suggested_type`` ``workout``), and at most :data:`MAX_FILE_BEATS`.
 
     Raises:
         RecordingRefusedError: See :func:`preview_recording`.
         FileTooLargeError: See :func:`preview_recording`.
+        ImportBusyError: See :func:`preview_recording`.
 
     """
     head = _check_length(file)
@@ -164,8 +181,12 @@ def read_recording(file: BinaryIO) -> tuple[str, Recording]:
         shutil.copyfileobj(file, tmp)
         tmp.flush()
         if fit:
-            with _fit_slot:
+            if not _fit_slot.acquire(timeout=FIT_WAIT_SEC):
+                raise ImportBusyError
+            try:
                 info = _inspect(tmp.name, fit=True)
+            finally:
+                _fit_slot.release()
         else:
             info = _inspect(tmp.name, fit=False)
     if info.format not in SUPPORTED_FORMATS:
@@ -176,6 +197,8 @@ def read_recording(file: BinaryIO) -> tuple[str, Recording]:
         raise RecordingRefusedError("no_rr_intervals")
     if not math.isfinite(recording.duration_sec):
         raise RecordingRefusedError("unreadable_file")
+    if recording.n_beats > MAX_FILE_BEATS:
+        raise RecordingRefusedError("recording_too_long")
     return info.format, recording
 
 

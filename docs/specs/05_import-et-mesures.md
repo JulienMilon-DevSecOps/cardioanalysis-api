@@ -35,7 +35,7 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 |---|---|---|
 | **IMP-04** | Trois formats sont acceptés : un texte avec un intervalle RR par ligne, un CSV avec une colonne RR, et un fichier `.fit` (Garmin et applications d'entraînement). Le format est reconnu d'après le contenu, pas d'après l'extension. | auto, manuel |
 | **IMP-05** | La taille maximale est de 10 Mo par défaut. Au-delà, la réception s'arrête sans lire la suite. | auto, manuel |
-| **IMP-06** | Un fichier de plus de 10 000 lignes est refusé, soit environ 2 h 30 au repos. | auto, manuel |
+| **IMP-06** | Un fichier de plus de 10 000 lignes ou de 10 000 battements est refusé, soit environ 2 h 30 au repos, quel que soit son format. Pour un `.fit`, les battements sont comptés une fois le fichier lu, avant le calcul de la qualité. | auto, manuel |
 | **IMP-07** | Le fichier n'est jamais conservé, même après une erreur. Son nom n'est ni enregistré, ni journalisé, ni renvoyé. | auto, manuel |
 
 ### Fichiers Garmin (.fit)
@@ -46,7 +46,7 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 | **IMP-50** | Une séance, c'est-à-dire une activité avec un sport (course, vélo, natation…), est reconnue par l'aperçu, mais l'import la refuse : les séances arrivent en 0.6.0. Une activité sans sport précis (« autre », respiration) est jugée sur ses battements. | auto, manuel |
 | **IMP-51** | Un `.fit` sans intervalles RR, qui n'est pas une séance, est refusé avec son propre code, pour que le site explique le réglage de la montre. | auto, manuel |
 | **IMP-52** | La date proposée est celle du début de l'activité, en temps universel. Le sportif la confirme. | auto, manuel |
-| **IMP-53** | Un `.fit` est limité à 1 Mo, car sa lecture est lente : environ 5 secondes par Mo. Une mesure de 30 minutes en fait moins de 100 Ko. Les fichiers `.fit` sont lus un à la fois. | auto, manuel |
+| **IMP-53** | Un `.fit` est limité à 1 Mo, car sa lecture est lente : environ 5 secondes par Mo. Une mesure de 30 minutes en fait moins de 100 Ko. Les fichiers `.fit` sont lus un à la fois : une demande attend au plus 10 secondes, puis l'API répond « occupé » avec le délai à respecter, et le site réessaie. | auto, manuel |
 | **IMP-54** | Un `.fit` abîmé, tronqué ou d'un type inattendu est refusé avec un code, jamais avec une erreur du serveur. | auto, manuel |
 | **IMP-55** | La fonctionnalité `import.garmin_csv` est supprimée : un CSV Garmin a une colonne RR et relève de `import.polar`. | auto, manuel |
 
@@ -140,6 +140,7 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 | Séance (activité avec un sport) | 422 | `workout_not_supported` | IMP-50 |
 | Trop de lignes ou de battements | 422 | `recording_too_long` | IMP-06, IMP-14 |
 | Trop court | 422 | `recording_too_short` | IMP-14 |
+| Lecteur `.fit` occupé plus de 10 s (`Retry-After`) | 503 | `import_busy` | IMP-53 |
 | Lever non trouvé, ou phase trop courte | 422 | `phases_not_detected` | IMP-25, IMP-26 |
 | Signal inexploitable | 422 | `unusable_signal` | IMP-15 |
 | Date à venir | 422 | `future_date` | IMP-13 |

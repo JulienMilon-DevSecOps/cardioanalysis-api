@@ -36,6 +36,7 @@ from app.services.db import get_repository, user_lock
 from app.services.features import FeatureRepository
 from app.services.imports import (
     FileTooLargeError,
+    ImportBusyError,
     RecordingRefusedError,
     import_feature,
     preview_recording,
@@ -83,6 +84,14 @@ def _too_large(exc: FileTooLargeError) -> HTTPException:
     return file_too_large(exc.max_size_mb)
 
 
+def _busy(exc: ImportBusyError) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail={"code": "import_busy", "message": str(exc)},
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
+
 # Not async: reading and analysing a file would block the other requests
 @router.post("/preview")
 def preview_import(
@@ -100,7 +109,8 @@ def preview_import(
     Refusals: 403 ``feature_disabled`` (``import.polar``, or
     ``import.garmin_fit`` for a FIT file); 413 ``file_too_large``; 422
     ``unsupported_format``, ``unreadable_file``, ``no_rr_intervals`` or
-    ``recording_too_long``.
+    ``recording_too_long`` (over 10,000 beats); 503 ``import_busy`` (another
+    FIT file is being read: ``Retry-After``).
     """
     check_file_size(file)
     try:
@@ -109,6 +119,8 @@ def preview_import(
         raise _refused(exc.code, str(exc)) from exc
     except FileTooLargeError as exc:
         raise _too_large(exc) from exc
+    except ImportBusyError as exc:
+        raise _busy(exc) from exc
     return ImportPreviewResponse(
         format=preview.format,
         suggested_type=preview.suggested_type,
@@ -162,6 +174,8 @@ def import_measurement(
         raise _refused(exc.code, str(exc)) from exc
     except FileTooLargeError as exc:
         raise _too_large(exc) from exc
+    except ImportBusyError as exc:
+        raise _busy(exc) from exc
     try:
         with user_lock(conn, account.user_id), get_repository() as repo:
             stored, replaced = record_measurement(
