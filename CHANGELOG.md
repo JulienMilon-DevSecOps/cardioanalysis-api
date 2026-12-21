@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * A request waits 10 s at most for the FIT reader, then answers `503 import_busy` with
   `Retry-After`, instead of holding a worker for as long as the other files take.
 
+### Fixed — Damaged files in the preview (#49)
+
+* cardiolab 0.14.1 (`cardiolab[garmin]>=0.14.1`): values above 10,000 ms are dropped when a
+  file is read, as zero and negative ones already were. A file holding only such values
+  answers `422 no_rr_intervals` (it answered `unreadable_file`).
+* A correction of the artefacts that cardiolab cannot compute answers
+  `422 unusable_signal` in the preview, as the import does, instead of an error `500`.
+* No reprocessing needed.
+
 ## [0.4.0] - 2026-12-21
 
 **Upgrading from 0.3.0**: apply the API migration `A009` (`python -m app.migrate`) and the
