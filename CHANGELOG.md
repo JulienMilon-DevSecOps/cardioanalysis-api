@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * A request waits 10 s at most for the FIT reader, then answers `503 import_busy` with
   `Retry-After`, instead of holding a worker for as long as the other files take.
 
+### Security — Trust given to the reverse proxy (#51)
+
+* `FORWARDED_ALLOW_IPS` is documented (README, `.env.example`): only the proxy's address,
+  never `*`, or a client could choose its address and escape the limit of the public routes.
+  A test checks how uvicorn reads `X-Forwarded-For`.
+
 ### Security — Request limits and headers (#52)
 
 * A request body over 64 KB is refused with `413 request_too_large` (`max_size_kb`), also
