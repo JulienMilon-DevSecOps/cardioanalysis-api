@@ -1,7 +1,7 @@
 """Unit tests of the import of Garmin FIT files (spec 05, IMP-49 to 55).
 
 The FIT files are built by ``tests/fit_files.py`` with invented beats and read
-by the real ``fitparse``: no real recording.
+by the real ``fitdecode``: no real recording.
 """
 
 import random
