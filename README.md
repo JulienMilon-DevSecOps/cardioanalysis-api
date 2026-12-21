@@ -672,6 +672,7 @@ The initial list follows the site's menu (`readiness`, `training.*`, `tests.*`, 
 | `beta_survey_responses` | `A006` | Beta survey answers, one row per user (+ `survey_version` setting) |
 | — | `A007` | `registration` setting (closed by default, manual approval): see [Registration periods](#registration-periods) |
 | `waitlist` | `A008` | Waiting list: address, consent date, sending in progress. See [Waiting list](#waiting-list) |
+| — | `A009` | Removes the `import.garmin_csv` feature: Garmin CSV files are read under `import.polar` |
 | `api_schema_migrations` | migration runner | Applied API migrations, with their checksums |
 | `hrv_*`, `user_profiles`, `schema_migrations` | cardiolab | Health data and cardiolab's own migrations |
 
