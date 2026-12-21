@@ -144,6 +144,42 @@ appel "$API/v1/measurements/resting/2026-01-15/series?kind=rr"   # IMP-42 : 404 
 grep series "$JOURNAL_API" | tail -1         # ACC-16 : "GET /v1/measurements/{protocol}/{day}/series?… HTTP/1.1" 404 Not Found
 ```
 
+## 8. Fichiers Garmin (.fit)
+
+Les fichiers sont fabriqués par `tests/fit_files.py`, avec des battements inventés.
+
+```bash
+jeton
+FIT=$T/fit; mkdir -p "$FIT"
+uv run python - "$FIT" <<'PY'
+import random, sys
+from tests.fit_files import fit_file
+r = random.Random(1); repos = [r.randint(850, 950) for _ in range(330)]
+test = repos + [r.randint(690, 710) for _ in range(420)]
+fichiers = {"repos": fit_file(repos), "test": fit_file(test), "course": fit_file(repos, sport="running"),
+            "velo": fit_file([], sport="cycling"), "sans-rr": fit_file([]), "abime": fit_file(repos)[:300]}
+for nom, data in fichiers.items():
+    open(f"{sys.argv[1]}/{nom}.fit", "wb").write(data)
+PY
+sql "SELECT count(*) FROM cardioanalysis.features WHERE key='import.garmin_csv'"   # IMP-55 : 0
+fonctionnalite import.garmin_fit false
+apercu "$FIT/repos.fit"                      # IMP-01 : 403 feature_disabled
+apercu "$REPOS1" | grep -o '"format":"[a-z_]*"'   # IMP-01 : rr_text, import.polar reste ouverte
+fonctionnalite import.garmin_fit true
+apercu "$FIT/repos.fit"                      # IMP-04, 49, 52 : 200, garmin_fit, resting, date 2026-01-15
+apercu "$FIT/test.fit" | grep -o '"suggested_type":"[a-z]*"'   # IMP-49 : orthostatic
+apercu "$FIT/course.fit" | grep -o '"suggested_type":"[a-z]*"\|"n_beats":[0-9]*'   # IMP-50 : workout, 330
+apercu "$FIT/velo.fit"                       # IMP-50 : 200, workout, n_beats 0, quality null
+apercu "$FIT/sans-rr.fit"                    # IMP-51 : 422 no_rr_intervals
+apercu "$FIT/abime.fit"                      # IMP-54 : 422 unreadable_file
+cp "$FIT/repos.fit" "$FIT/gros.fit"; head -c 1100000 /dev/zero >> "$FIT/gros.fit"
+apercu "$FIT/gros.fit"                       # IMP-53 : 413 file_too_large, max_size_mb 1
+importer "$FIT/course.fit" 2026-02-01        # IMP-50 : 422 workout_not_supported
+importer "$FIT/repos.fit" 2026-02-01         # IMP-49 : 201, resting
+importer_test "$FIT/test.fit" 2026-02-01     # IMP-49 : 201, orthostatic
+sql "SELECT count(*) FROM cardioanalysis.hrv_raw_sessions WHERE user_id='$TEST_ID' AND session_date='2026-02-01'"   # IMP-49 : 2
+```
+
 ## Nettoyer et arrêter
 
 ```bash

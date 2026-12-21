@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**Upgrading from 0.3.0**: apply the cardiolab migrations (`V008` to `V010`); the command is in
+**Upgrading from 0.3.0**: apply the API migration `A009` (`python -m app.migrate`) and the cardiolab migrations (`V008` to `V010`); the command is in
 the README, "Database and migrations".
 
 ### Changed — Required agreements
@@ -46,6 +46,21 @@ the README, "Database and migrations".
 * Approved account only: no agreement or feature needed. Another user's measurement answers
   `404 measurement_not_found`.
 * A user's imports and deletions are not recorded in the admin journal (test).
+
+### Added — Garmin FIT files
+
+* The preview and the import read **FIT activities** (`garmin_fit`) holding RR intervals, at rest
+  or for an orthostatic test. Dependency `cardiolab[garmin]` (`fitparse`), installed in the image.
+* An activity with a sport is a workout: described by the preview, refused by the import
+  (`422 workout_not_supported`). Without RR intervals: `422 no_rr_intervals`.
+* FIT files: 1 MB at most, read one at a time; a damaged file answers `422 unreadable_file`.
+* One feature per format: `import.polar` (text and CSV) and `import.garmin_fit`, checked from
+  the first bytes of the file (`require_import_feature`, `check_feature`).
+
+### Removed
+
+* Feature `import.garmin_csv` (migration `A009`): a Garmin CSV has an RR column and is read under
+  `import.polar`.
 
 ### Added — Chart series of a measurement
 

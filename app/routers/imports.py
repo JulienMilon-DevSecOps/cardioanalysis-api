@@ -21,14 +21,23 @@ from fastapi import (
 )
 from fastapi.encoders import jsonable_encoder
 
-from app.dependencies import get_db, require_agreements, require_feature
+from app.dependencies import (
+    check_feature,
+    get_db,
+    get_features,
+    require_agreements,
+    require_status,
+)
 from app.routers.measurement_views import quality, summary
 from app.schemas.imports import ImportPreviewResponse
 from app.schemas.measurements import MeasurementProtocol, MeasurementSummary
-from app.services.accounts import Account
+from app.services.accounts import Account, AccountStatus
 from app.services.db import get_repository, user_lock
+from app.services.features import FeatureRepository
 from app.services.imports import (
+    FileTooLargeError,
     RecordingRefusedError,
+    import_feature,
     preview_recording,
     read_recording,
 )
@@ -38,11 +47,29 @@ from app.services.measurements import (
     is_future,
     record_measurement,
 )
-from app.uploads import LimitedUploadRoute, check_file_size
+from app.uploads import LimitedUploadRoute, check_file_size, file_too_large
 
 router = APIRouter(prefix="/imports", tags=["imports"], route_class=LimitedUploadRoute)
 
-_FEATURE = "import.polar"
+
+def require_import_feature(
+    file: UploadFile,
+    account: Annotated[Account, Depends(require_status(AccountStatus.APPROVED))],
+    features: Annotated[FeatureRepository, Depends(get_features)],
+) -> Account:
+    """Let through the accounts for which the feature of this file is open.
+
+    ``import.polar`` for text and CSV files, ``import.garmin_fit`` for FIT
+    files: the format is told from the first bytes, before anything is read.
+
+    Raises:
+        HTTPException: 403 ``account_<status>`` or ``feature_disabled``.
+
+    """
+    head = file.file.read(12)
+    file.file.seek(0)
+    check_feature(features, account, import_feature(head))
+    return account
 
 
 def _refused(code: str, message: str) -> HTTPException:
@@ -52,26 +79,36 @@ def _refused(code: str, message: str) -> HTTPException:
     )
 
 
+def _too_large(exc: FileTooLargeError) -> HTTPException:
+    return file_too_large(exc.max_size_mb)
+
+
 # Not async: reading and analysing a file would block the other requests
 @router.post("/preview")
 def preview_import(
     file: UploadFile,
-    _account: Annotated[Account, Depends(require_feature(_FEATURE))],
+    _account: Annotated[Account, Depends(require_import_feature)],
 ) -> ImportPreviewResponse:
     """Say what a recording file holds, without recording anything.
 
     Text (one RR interval per line) and CSV files with an RR column, as
-    exported by Polar or Elite HRV. The format is recognised from the content.
-    The file is erased as soon as it is read.
+    exported by Polar, Elite HRV or Garmin, and FIT activities (1 MB at most).
+    The format is recognised from the content. The file is erased as soon as
+    it is read. A FIT workout is described (``suggested_type`` ``workout``),
+    even without RR intervals; the import refuses it.
 
-    Refusals: 413 ``file_too_large``; 422 ``unsupported_format``,
-    ``unreadable_file``, ``no_rr_intervals`` or ``recording_too_long``.
+    Refusals: 403 ``feature_disabled`` (``import.polar``, or
+    ``import.garmin_fit`` for a FIT file); 413 ``file_too_large``; 422
+    ``unsupported_format``, ``unreadable_file``, ``no_rr_intervals`` or
+    ``recording_too_long``.
     """
     check_file_size(file)
     try:
         preview = preview_recording(file.file)
     except RecordingRefusedError as exc:
         raise _refused(exc.code, str(exc)) from exc
+    except FileTooLargeError as exc:
+        raise _too_large(exc) from exc
     return ImportPreviewResponse(
         format=preview.format,
         suggested_type=preview.suggested_type,
@@ -86,7 +123,7 @@ def preview_import(
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_feature(_FEATURE))],
+    dependencies=[Depends(require_import_feature)],
     responses={200: {"model": MeasurementSummary, "description": "Replaced"}},
 )
 def import_measurement(
@@ -112,8 +149,8 @@ def import_measurement(
     stored with the results; the file and its name are not.
 
     Refusals: 403 ``consent_required``; 413 ``file_too_large``; 422
-    ``future_date``, ``recording_too_short``, ``phases_not_detected``,
-    ``unusable_signal`` and those of the preview.
+    ``future_date``, ``workout_not_supported``, ``recording_too_short``,
+    ``phases_not_detected``, ``unusable_signal`` and those of the preview.
     """
     check_file_size(file)
     if is_future(day):
@@ -123,6 +160,8 @@ def import_measurement(
         analysis = analyse_recording(protocol, recording)
     except RecordingRefusedError as exc:
         raise _refused(exc.code, str(exc)) from exc
+    except FileTooLargeError as exc:
+        raise _too_large(exc) from exc
     try:
         with user_lock(conn, account.user_id), get_repository() as repo:
             stored, replaced = record_measurement(

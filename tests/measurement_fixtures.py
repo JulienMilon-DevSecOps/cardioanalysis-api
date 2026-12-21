@@ -54,7 +54,10 @@ def repo(monkeypatch: pytest.MonkeyPatch) -> FakeHRVRepository:
 def stores() -> Iterator[tuple]:
     """Install empty accounts and consents, and the feature open to everyone."""
     accounts, consents = FakeAccountRepository(), FakeConsentRepository()
-    features = FakeFeatureRepository(make_feature("import.polar", FeatureState.ALL))
+    features = FakeFeatureRepository(
+        make_feature("import.polar", FeatureState.ALL),
+        make_feature("import.garmin_fit", FeatureState.ALL),
+    )
     overrides = {
         get_accounts: lambda: accounts,
         get_consents: lambda: consents,

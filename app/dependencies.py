@@ -313,6 +313,23 @@ def require_admin(account: Annotated[Account, Depends(get_account)]) -> Account:
     return account
 
 
+def check_feature(features: FeatureRepository, account: Account, key: str) -> None:
+    """Refuse an account for which ``key`` is off; an unknown key is off.
+
+    For a route whose feature depends on the request (the format of a file);
+    otherwise use :func:`require_feature`.
+
+    Raises:
+        HTTPException: 403 ``feature_disabled``.
+
+    """
+    feature, override = features.access(key, account.user_id)
+    if feature is None:
+        logger.warning("Unknown feature key %r: route closed", key)
+    if not is_enabled(feature, account, override):
+        raise forbidden("feature_disabled", "This feature is not available")
+
+
 def require_feature(key: str) -> Callable[..., Account]:
     """Build a dependency that only lets approved accounts with ``key`` on through.
 
@@ -332,11 +349,7 @@ def require_feature(key: str) -> Callable[..., Account]:
         account: Annotated[Account, Depends(approved)],
         features: Annotated[FeatureRepository, Depends(get_features)],
     ) -> Account:
-        feature, override = features.access(key, account.user_id)
-        if feature is None:
-            logger.warning("Unknown feature key %r: route closed", key)
-        if not is_enabled(feature, account, override):
-            raise forbidden("feature_disabled", "This feature is not available")
+        check_feature(features, account, key)
         return account
 
     # Lets tests find which routes depend on a feature

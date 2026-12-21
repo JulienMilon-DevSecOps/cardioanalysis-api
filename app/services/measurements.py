@@ -81,11 +81,15 @@ def analyse_recording(protocol: str, recording: Recording) -> Analysis:
     """Compute the metrics of a measurement; its readiness score is not set yet.
 
     Raises:
-        RecordingRefusedError: ``recording_too_long`` or ``unusable_signal``
+        RecordingRefusedError: ``workout_not_supported`` (a FIT activity with
+            a sport), ``recording_too_long`` or ``unusable_signal``
             (no plausible beats, or a flat signal); ``recording_too_short``
             at rest; ``phases_not_detected`` for an orthostatic test.
 
     """
+    if recording.suggested_type == "workout":
+        # Recognised from the sport of a FIT activity; workouts come in 0.6.0
+        raise RecordingRefusedError("workout_not_supported")
     if recording.n_beats > MAX_BEATS:
         raise RecordingRefusedError("recording_too_long")
     if protocol == ORTHOSTATIC:

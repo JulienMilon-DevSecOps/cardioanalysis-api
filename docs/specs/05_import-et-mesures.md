@@ -25,7 +25,7 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 
 | Règle | Description | Vérifiée par |
 |---|---|---|
-| **IMP-01** | Il faut un compte approuvé et la fonctionnalité `import.polar` ouverte pour ce compte. | auto, manuel |
+| **IMP-01** | Il faut un compte approuvé et la fonctionnalité du format ouverte pour ce compte : `import.polar` pour les textes et les CSV (Polar, Elite HRV, Garmin), `import.garmin_fit` pour les fichiers `.fit`. Le format est reconnu avant toute lecture du fichier. | auto, manuel |
 | **IMP-02** | L'import exige les trois accords obligatoires ([ACC-08](02_accords-et-donnees.md#accords)). L'aperçu ne les exige pas, car il n'enregistre rien. | auto, manuel |
 | **IMP-03** | Une mesure est toujours enregistrée pour l'utilisateur connecté, jamais pour un autre. | auto |
 
@@ -33,10 +33,22 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 
 | Règle | Description | Vérifiée par |
 |---|---|---|
-| **IMP-04** | Deux formats sont acceptés : un texte avec un intervalle RR par ligne, ou un CSV avec une colonne RR. Le format est reconnu d'après le contenu, pas d'après l'extension. | auto, manuel |
+| **IMP-04** | Trois formats sont acceptés : un texte avec un intervalle RR par ligne, un CSV avec une colonne RR, et un fichier `.fit` (Garmin et applications d'entraînement). Le format est reconnu d'après le contenu, pas d'après l'extension. | auto, manuel |
 | **IMP-05** | La taille maximale est de 10 Mo par défaut. Au-delà, la réception s'arrête sans lire la suite. | auto, manuel |
 | **IMP-06** | Un fichier de plus de 10 000 lignes est refusé, soit environ 2 h 30 au repos. | auto, manuel |
 | **IMP-07** | Le fichier n'est jamais conservé, même après une erreur. Son nom n'est ni enregistré, ni journalisé, ni renvoyé. | auto, manuel |
+
+### Fichiers Garmin (.fit)
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **IMP-49** | Un fichier `.fit` est accepté s'il contient les intervalles RR, que la montre n'enregistre qu'avec l'option VFC activée. Il se traite ensuite comme les autres formats : au repos ou test orthostatique. | auto, manuel |
+| **IMP-50** | Une séance, c'est-à-dire une activité avec un sport (course, vélo, natation…), est reconnue par l'aperçu, mais l'import la refuse : les séances arrivent en 0.6.0. Une activité sans sport précis (« autre », respiration) est jugée sur ses battements. | auto, manuel |
+| **IMP-51** | Un `.fit` sans intervalles RR, qui n'est pas une séance, est refusé avec son propre code, pour que le site explique le réglage de la montre. | auto, manuel |
+| **IMP-52** | La date proposée est celle du début de l'activité, en temps universel. Le sportif la confirme. | auto, manuel |
+| **IMP-53** | Un `.fit` est limité à 1 Mo, car sa lecture est lente : environ 5 secondes par Mo. Une mesure de 30 minutes en fait moins de 100 Ko. Les fichiers `.fit` sont lus un à la fois. | auto, manuel |
+| **IMP-54** | Un `.fit` abîmé, tronqué ou d'un type inattendu est refusé avec un code, jamais avec une erreur du serveur. | auto, manuel |
+| **IMP-55** | La fonctionnalité `import.garmin_csv` est supprimée : un CSV Garmin a une colonne RR et relève de `import.polar`. | auto, manuel |
 
 ### Aperçu
 
@@ -121,10 +133,11 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 | Fonctionnalité fermée | 403 | `feature_disabled` | IMP-01 |
 | Compte non approuvé | 403 | `account_pending`, `account_rejected`, `account_suspended` | IMP-01 |
 | Accord manquant ou retiré | 403 | `consent_required` | IMP-02 |
-| Fichier trop gros | 413 | `file_too_large` | IMP-05 |
+| Fichier trop gros | 413 | `file_too_large` | IMP-05, IMP-53 |
 | Format inconnu ou non accepté | 422 | `unsupported_format` | IMP-04 |
 | Fichier vide ou abîmé | 422 | `unreadable_file` | IMP-04 |
-| Aucun intervalle RR | 422 | `no_rr_intervals` | IMP-04 |
+| Aucun intervalle RR | 422 | `no_rr_intervals` | IMP-04, IMP-51 |
+| Séance (activité avec un sport) | 422 | `workout_not_supported` | IMP-50 |
 | Trop de lignes ou de battements | 422 | `recording_too_long` | IMP-06, IMP-14 |
 | Trop court | 422 | `recording_too_short` | IMP-14 |
 | Lever non trouvé, ou phase trop courte | 422 | `phases_not_detected` | IMP-25, IMP-26 |
@@ -141,7 +154,9 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 
 ## Hors périmètre
 
-- Fichiers Garmin et HRV4Training : prévus dans la version 0.4.0.
+- Fichiers HRV4Training : prévus dans la version 0.4.0.
+- Enregistrement des séances Garmin : version 0.6.0.
+- Date locale d'une activité `.fit` : le fichier donne l'heure universelle, le sportif corrige la date si besoin.
 - Test orthostatique en deux fichiers, un par position.
 - Historique et comparaison des tests orthostatiques : version 0.8.0.
 - Images des graphiques : l'API ne renvoie que les points. Le site en fait des graphiques interactifs, avec les valeurs au survol.
