@@ -108,8 +108,8 @@ def preview_import(
 
     Refusals: 403 ``feature_disabled`` (``import.polar``, or
     ``import.garmin_fit`` for a FIT file); 413 ``file_too_large``; 422
-    ``unsupported_format``, ``unreadable_file``, ``no_rr_intervals`` or
-    ``recording_too_long`` (over 10,000 beats); 503 ``import_busy`` (another
+    ``unsupported_format``, ``unreadable_file``, ``no_rr_intervals``,
+    ``recording_too_long`` (over 10,000 beats) or ``unusable_signal``; 503 ``import_busy`` (another
     FIT file is being read: ``Retry-After``).
     """
     check_file_size(file)

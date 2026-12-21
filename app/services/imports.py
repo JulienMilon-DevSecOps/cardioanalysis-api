@@ -145,7 +145,7 @@ def preview_recording(file: BinaryIO) -> RecordingPreview:
 
     Raises:
         RecordingRefusedError: ``unsupported_format``, ``unreadable_file``,
-            ``no_rr_intervals`` or ``recording_too_long``.
+            ``no_rr_intervals``, ``recording_too_long`` or ``unusable_signal``.
         FileTooLargeError: A FIT file over :data:`FIT_MAX_BYTES`.
         ImportBusyError: The FIT reader stayed busy for :data:`FIT_WAIT_SEC`.
 
@@ -252,8 +252,16 @@ def _corrected_quality(recording: Recording) -> SignalQuality:
 
     cardiolab grades the raw signal of a file: a single artefact makes it
     ``poor``, although the analysis corrects it.
+
+    Raises:
+        RecordingRefusedError: ``unusable_signal`` if no correction can be
+            computed (values no heart makes), as the import answers.
+
     """
     if recording.quality.artifact_pct == 0:
         return recording.quality
-    corrected, _ = recording.rr.correct_artifacts()
-    return signal_quality(corrected)
+    try:
+        corrected, _ = recording.rr.correct_artifacts()
+        return signal_quality(corrected)
+    except ValueError as exc:
+        raise RecordingRefusedError("unusable_signal") from exc
