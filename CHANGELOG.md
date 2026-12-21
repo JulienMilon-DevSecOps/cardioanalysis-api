@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * A request waits 10 s at most for the FIT reader, then answers `503 import_busy` with
   `Retry-After`, instead of holding a worker for as long as the other files take.
 
+### Security — Request limits and headers (#52)
+
+* A request body over 64 KB is refused with `413 request_too_large` (`max_size_kb`), also
+  when sent in chunks; the import routes keep their own limits. Before, a JSON body of
+  50 MB was read whole.
+* Every response carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: no-referrer`. The image no longer answers `server: uvicorn`, and the
+  `X-Process-Time` header, which gave the exact processing time of each request, is gone.
+* The contact of the OpenAPI document and the author of the package give
+  `contact@cardioanalysis.fr`.
+
 ### Security — No pip in the image (#53)
 
 * The image no longer holds pip, nor the copy kept by `ensurepip`: they are not needed to run
