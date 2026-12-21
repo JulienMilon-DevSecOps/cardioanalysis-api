@@ -252,7 +252,8 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
 | `CORS_ALLOWED_ORIGINS` | Web sites allowed to call the API from a browser: comma-separated origins, without a trailing slash (`http://localhost:5173` for a local Vite site). Empty → none. `*` or a malformed origin stops the start. Cookies are never accepted | `https://app.example.com` |
 | `IMPORT_MAX_SIZE_MB` | Maximum size of an uploaded file, in MB; over it → `413 file_too_large` | `10` |
-| `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, run uvicorn with `--proxy-headers` | `30` |
+| `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, see `FORWARDED_ALLOW_IPS` | `30` |
+| `FORWARDED_ALLOW_IPS` | Read by uvicorn, which the image starts with `--proxy-headers`: addresses of the reverse proxies whose `X-Forwarded-For` is trusted, comma-separated. Give the proxy's address only, never `*` (see [Behind a reverse proxy](#behind-a-reverse-proxy)) | `127.0.0.1,::1` |
 | `WAITLIST_RETENTION_DAYS` | Days after which a waiting-list address never notified is deleted | `365` |
 | `WAITLIST_MAX_ENTRIES` | Maximum size of the waiting list; past it, new addresses are not added (same answer) | `10000` |
 | `ENV_FILE` | Env file to load instead of `.env` | `.env` |
@@ -784,6 +785,15 @@ docker run --rm -p 8001:8000 --env-file .env.docker cardioanalysis-api
 ```
 
 The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embeds no `.env` file (see `.dockerignore`, at the root of the build context). It holds no pip: nothing can be installed in it once built.
+
+### Behind a reverse proxy
+
+The limit of the public routes counts calls per client address. The image starts uvicorn with `--proxy-headers`: uvicorn reads `X-Forwarded-For` from the right and keeps the first address that is not in `FORWARDED_ALLOW_IPS`. Set it to the address of the reverse proxy (an ingress, a load balancer), and make the proxy add the client's address to `X-Forwarded-For` or replace the header.
+
+- **Too wide** (`*`, or a whole network the clients can reach): a client writes any address in `X-Forwarded-For` and escapes the limit.
+- **Without the proxy** (the default `127.0.0.1,::1` when the proxy is elsewhere): every visitor has the proxy's address and they all share one limit.
+
+`tests/test_forwarded.py` checks this behaviour of uvicorn.
 
 
 ## Roadmap
