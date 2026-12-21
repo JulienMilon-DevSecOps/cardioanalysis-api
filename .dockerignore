@@ -15,6 +15,7 @@ htmlcov/
 coverage.xml
 pytest-report.xml
 dist/
+# Contient le Dockerfile, transmis à part du contexte
 build/
 
 # Non nécessaires à l'image
@@ -23,7 +24,6 @@ DEV_RULES.md
 CHANGELOG.md
 .pre-commit-config.yaml
 .gitlab-ci.yml
-Dockerfile
 .dockerignore
 .idea/
 .vscode/
