@@ -19,6 +19,7 @@ from typing import BinaryIO
 from cardiolab.sensors_tools import (
     NoRRIntervalsError,
     Recording,
+    RecordingTooLongError,
     UnknownFormatError,
     inspect_recording,
 )
@@ -54,7 +55,8 @@ MAX_LINES = 10_000
 # Same limit for files with several values per line
 MAX_NUMBERS = 10 * MAX_LINES
 # Same limit in beats, for every format: a FIT file is binary, so its beats are
-# only known once read. Checked before the quality, which costs as much again.
+# only known once read. cardiolab checks it right after reading, before any
+# analysis (type, phases), and the API before the quality.
 MAX_FILE_BEATS = MAX_LINES
 
 _BINARY_SAMPLE_BYTES = 4096
@@ -197,15 +199,15 @@ def read_recording(file: BinaryIO) -> tuple[str, Recording]:
         raise RecordingRefusedError("no_rr_intervals")
     if not math.isfinite(recording.duration_sec):
         raise RecordingRefusedError("unreadable_file")
-    if recording.n_beats > MAX_FILE_BEATS:
-        raise RecordingRefusedError("recording_too_long")
     return info.format, recording
 
 
 def _inspect(path: str, *, fit: bool):
     """Run cardiolab's reader; its errors become the API's codes."""
     try:
-        return inspect_recording(path)
+        return inspect_recording(path, max_beats=MAX_FILE_BEATS)
+    except RecordingTooLongError as exc:
+        raise RecordingRefusedError("recording_too_long") from exc
     except UnknownFormatError as exc:
         raise RecordingRefusedError("unsupported_format") from exc
     except NoRRIntervalsError as exc:
