@@ -40,10 +40,10 @@ wheels = [
 
 [[package]]
 name = "cardioanalysis-api"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
-    { name = "cardiolab" },
+    { name = "cardiolab", extra = ["garmin"] },
     { name = "fastapi" },
     { name = "psycopg2-binary" },
     { name = "pyjwt", extra = ["crypto"] },
@@ -68,7 +68,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cardiolab", specifier = ">=0.6.0" },
+    { name = "cardiolab", extras = ["garmin"], specifier = ">=0.14.0" },
     { name = "fastapi", specifier = ">=0.111.0" },
     { name = "fitparse", marker = "extra == 'garmin'", specifier = ">=1.2" },
     { name = "psycopg2-binary", specifier = ">=2.9.0" },
@@ -90,16 +90,21 @@ dev = [
 
 [[package]]
 name = "cardiolab"
-version = "0.6.0"
+version = "0.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/13/07/bad9ad91287a0731feed548e55d9897c1be702ddd080003576c4427cd01a/cardiolab-0.6.0.tar.gz", hash = "sha256:e89bd0920e13d346cb6b98cae3b50a6182e537799e83c3b231886cca0e821ed0", size = 1125286, upload-time = "2026-11-09T18:56:53.867Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/13/2f23e5653c59bdf31ddcf6c0f1ab45ad7f9e2b6ddc57035fb00657563d6e/cardiolab-0.14.0.tar.gz", hash = "sha256:01bbe68a3e6f9363877f3cdfdaa766bb9b2cd2f2c5f25c493937fb66bc01031e", size = 1245533, upload-time = "2026-12-21T11:59:25.733Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a6/09/ce13973878ddc54e82460c861e47692662d68ab4a3fdc75ce04c26d1b035/cardiolab-0.6.0-py3-none-any.whl", hash = "sha256:198be30780f69748472a4d9bdc278fa6f00f91181e26a5d6484622ea27516ca4", size = 425271, upload-time = "2026-11-09T18:56:52.195Z" },
+    { url = "https://files.pythonhosted.org/packages/77/27/1e828a542997a30c51b1002d2dc588a1f00d6aad571057b62fe3635b5665/cardiolab-0.14.0-py3-none-any.whl", hash = "sha256:de22b38881d59ae0d0f53c1a1653731ffe78346825371d6e34a2885490a301b5", size = 526503, upload-time = "2026-12-21T11:59:24.123Z" },
+]
+
+[package.optional-dependencies]
+garmin = [
+    { name = "fitdecode" },
 ]
 
 [[package]]
@@ -475,6 +480,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/40/b8/a74f3f881abc18a1c5a79db682eeaef2913703dc9c1b7abb39b880285f5b/filelock-4.3.3.tar.gz", hash = "sha256:91d2427a74e2a5e78a1c94fc348dc8803b5f3f64dc5d6e6bab10bad29278650f", size = 746439, upload-time = "2026-12-04T18:20:48.789Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/89/27/26e0ff3ad56081f0b33527ca308ff7ca75bbb6783013f63ba4f1f6cfa894/filelock-4.3.3-py3-none-any.whl", hash = "sha256:a03c1dac54ffe24bd0e8478b37aa19d8f89186a9ccc90e2acac88ad809deb3b3", size = 245561, upload-time = "2026-12-04T18:20:47.249Z" },
+]
+
+[[package]]
+name = "fitdecode"
+version = "0.11.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/87/19/1bde056f443d8ce890dbc0f0bd8a216cc9ebfda4221619767f80cf1835e2/fitdecode-0.11.0.tar.gz", hash = "sha256:52d920e50eaa76eb065b20bfd4e42f72195e894a079098dacc1cafa908cd4b83", size = 107149, upload-time = "2025-08-06T08:08:42.105Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7b/7b/75829f9b77b2546f955ec265de10de993939bf3218b5d957ca79803a2d28/fitdecode-0.11.0-py3-none-any.whl", hash = "sha256:a1bdb9b4d1e9ebac0001fc58c22fe07a3f9967ca4e13258c6ef99cdb8d697a78", size = 109961, upload-time = "2025-08-06T08:08:39.033Z" },
 ]
 
 [[package]]

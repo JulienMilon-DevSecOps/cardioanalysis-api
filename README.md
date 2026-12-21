@@ -54,8 +54,9 @@ Available today (v0.3.0):
 - **E-mails**: account opened, request not accepted, registration open again; new request for the administrator.
 - **Feature flags**.
 
-The HRV endpoints (import, measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
+[Importing a measurement](#file-import), at rest or orthostatic, is available. The other HRV endpoints (measurements, readiness, training load and tests) come in later versions; see the [Roadmap](#roadmap).
 
+The functional specifications (numbered rules), the manual test procedures and the development guide are in [docs/](docs/README.md), in French.
 
 ## Architecture
 
@@ -92,11 +93,15 @@ cardioanalysis-api/
 ├── app/
 │   ├── main.py               # FastAPI app, router registration (/v1 prefix)
 │   ├── config.py             # Settings from environment variables / .env (ENV_FILE)
+│   ├── cors.py               # Web sites allowed to call the API from a browser
+│   ├── uploads.py            # Size limit of the uploaded files
 │   ├── auth/                 # Access token verification → CurrentUser (get_current_user)
 │   ├── dependencies.py       # get_account (+ first call), require_status, require_admin, require_feature
 │   ├── routers/              # HTTP endpoints, no business logic
 │   │   ├── health.py         #   GET /health
 │   │   ├── auth.py           #   /v1/me (read, update, onboarding, delete)
+│   │   ├── profile.py        #   PUT /v1/me/profile
+│   │   ├── imports.py        #   /v1/imports (preview, then import)
 │   │   ├── consents.py       #   /v1/me/consents
 │   │   ├── beta_survey.py    #   /v1/me/beta-survey
 │   │   ├── features.py       #   /v1/me/features, /v1/admin/features
@@ -115,6 +120,9 @@ cardioanalysis-api/
 │   │   ├── notifications.py  #   Which e-mail after which action
 │   │   ├── account_deletion.py # Erasure: cardiolab data, account, Keycloak user
 │   │   ├── audit.py          #   Administration journal
+│   │   ├── profile.py        #   Sports profile: estimated HRmax, locked choices
+│   │   ├── imports.py        #   Recording files: reading, refusals, preview
+│   │   ├── measurements.py   #   Measurements: analysis, storage, scores of the next days
 │   │   ├── consents.py       #   Consent rules and history
 │   │   ├── settings.py       #   app_settings table
 │   │   ├── beta_survey.py    #   Beta survey: versioned questions, answers
@@ -195,7 +203,7 @@ The e-mail is never copied into the database. After the first call, Keycloak is 
   - `cardioanalysis-admin`: service account with the `manage-users` role and the `kc-admin-api` scope;
   - for manual tests, a public client that allows direct grants.
 
-The maintainer's stack (Docker Compose and a versioned realm) lives in a private infrastructure repository. The tests expect it next to this one; set its path with `IDENTITY_DIR` (see [Configuration](#configuration)).
+Bring your own Docker Compose stack: the maintainer's one is private. Set the folder of its compose file with `IDENTITY_DIR` (see [Configuration](#configuration)) and the tests start and stop it. What it must contain is listed in [docs/tests-manuels/00_preparation.md](docs/tests-manuels/00_preparation.md) (in French).
 
 ### Install and run
 
@@ -242,13 +250,29 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `MAIL_REPLY_TO` | Where replies go (a mailbox someone reads) | `contact@example.com` |
 | `MAIL_ADMIN_TO` | Recipient of the « new request » notification; empty → none | `admin@example.com` |
 | `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
+| `CORS_ALLOWED_ORIGINS` | Web sites allowed to call the API from a browser: comma-separated origins, without a trailing slash (`http://localhost:5173` for a local Vite site). Empty → none. `*` or a malformed origin stops the start. Cookies are never accepted | `https://app.example.com` |
+| `IMPORT_MAX_SIZE_MB` | Maximum size of an uploaded file, in MB; over it → `413 file_too_large` | `10` |
 | `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, run uvicorn with `--proxy-headers` | `30` |
 | `WAITLIST_RETENTION_DAYS` | Days after which a waiting-list address never notified is deleted | `365` |
 | `WAITLIST_MAX_ENTRIES` | Maximum size of the waiting list; past it, new addresses are not added (same answer) | `10000` |
 | `ENV_FILE` | Env file to load instead of `.env` | `.env` |
-| `IDENTITY_DIR`, `IDENTITY_ENV_FILE` | Local Docker Compose stack (Postgres + Keycloak) that the tests start. The folder is relative to the project root; the env file is relative to that folder | `../cardioanalysis-supabase-local-nas/identity`, `.env` |
+| `IDENTITY_DIR`, `IDENTITY_ENV_FILE` | Local Docker Compose stack (Postgres + Keycloak) that the tests start. The folder is relative to the project root, or absolute; the env file is relative to that folder. Empty folder → nothing is started | `../my-local-stack`, `.env` |
 
 The application version shown by `/health` and OpenAPI is taken from `version` in `pyproject.toml`.
+
+### Server logs
+
+uvicorn writes one line per request, with its time, method, route and status:
+
+```
+2026-12-21 08:14:03,512 INFO:     "POST /v1/imports HTTP/1.1" 201 Created
+2026-12-21 08:15:40,027 INFO:     "DELETE /v1/measurements/{protocol}/{day} HTTP/1.1" 204 No Content
+```
+
+- **No client address.** It is replaced by `-` for every request.
+- **No value from the URL.** The path is replaced by its route template: no user id, no measurement date. A query string becomes `?…`, and a path that matches no route becomes `(unknown route)`.
+- **No health data.** Form fields and file contents are never logged, and cardiolab's warnings, which quote values of the recording, are silenced.
+- **Reverse proxy.** A proxy in front of the API keeps its own access logs: configure it with the same rule (no address, no path values).
 
 
 ## API reference
@@ -260,8 +284,9 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | Method | Endpoint | Account status | Description |
 |--------|----------|----------------|-------------|
 | GET    | `/health` | — (public) | Health check and version |
-| GET    | `/v1/me` | any | The user (`id`, `email`), their account (`status`, `role`, `display_name`, `onboarding_completed`) and HRV profile. Rejected and suspended accounts get only their status (`profile: null`) |
+| GET    | `/v1/me` | any | The user (`id`, `email`), their account (`status`, `role`, `display_name`, `onboarding_completed`) and [sports profile](#sports-profile). Rejected and suspended accounts get only their status (`profile: null`) |
 | PATCH  | `/v1/me` | approved | Change the display name: `{"display_name": "..."}`, 1–50 characters. E-mail and password are changed in Keycloak |
+| PUT    | `/v1/me/profile` | approved, required agreements given | Create or replace the [sports profile](#sports-profile) → the profile, as in `GET /v1/me` |
 | POST   | `/v1/me/onboarding/complete` | approved | Record that the user has seen the welcome screens (applies to all devices) → `204` |
 | DELETE | `/v1/me` | any (a valid token is enough) | Delete the account, all its data and the login → `204` (see [Account deletion](#account-deletion)) |
 | GET    | `/v1/me/consents` | any | Current state of every agreement, with the full history (see [Consents](#consents)) |
@@ -270,6 +295,162 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | PUT    | `/v1/me/beta-survey` | pending, approved | Create or replace the answers: `{"version": "2026-12", "answers": {"source": "linkedin", "sports": ["trail"]}}` |
 | DELETE | `/v1/me/beta-survey` | pending, approved | Delete the answers → `204` (safe to repeat) |
 | GET    | `/v1/me/features` | approved | Features the user can use, e.g. `{"features": [{"key": "readiness", "beta": false}, …]}`. The front builds its menu from this list (see [Features](#features)) |
+
+### Sports profile
+
+`PUT /v1/me/profile` replaces the whole profile. Every field is required, so that a forgotten one never erases a stored value; physical data may be `null`.
+
+| Field | Values |
+|---|---|
+| `primary_protocol` | Main daily measurement: `resting`, `orthostatic` |
+| `load_method` | Training load method: `hrv`, `banister`, `rpe` |
+| `sex` | `male`, `female` or `null` |
+| `birth_year` | Age reached this year between 18 and 100, or `null` |
+| `height_cm`, `weight_kg` | 100–250, 25–300, or `null` |
+| `hr_max`, `hr_rest` | Whole numbers, 100–230 and 25–120, or `null`; `hr_rest` lower than `hr_max` |
+
+- **Agreements.** Without one of the three required agreements (`age_18`, `terms`, `health_data`) the answer is `403 consent_required`, with the first missing one in `consent_type`. The front asks for it, records it with `POST /v1/me/consents`, then sends the request again.
+- **Maximum heart rate.** The response adds `hr_max_used`: `hr_max`, or an estimate from the birth year (Tanaka, computed by cardiolab) when it is `null`. The estimate is never stored. `hr_max_source` tells where `hr_max_used` comes from: `provided`, `tanaka`, `field_test`, `observed`, or `null` if unknown. Sending back an unchanged `hr_max` keeps its source.
+- **Locked choices.** Every training session is computed with the main measurement and the load method. They can change while there is no session; then the answer is `409 recalculation_required` and nothing is written.
+
+### File import
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| POST   | `/v1/imports/preview` | approved, feature of the format | Say what a recording file holds (form field `file`). Nothing is recorded |
+| POST   | `/v1/imports` | approved, feature of the format, required agreements given | Analyse and record a measurement (form fields `file`, `protocol`, `date`, `replace`) → `201`, or `200` if it replaced one |
+
+**Preview**
+
+```json
+{
+  "format": "rr_text",
+  "suggested_type": "resting",
+  "reason": "5.0 min at a stable heart rate (67 bpm), without a change of position",
+  "date": null,
+  "n_beats": 330,
+  "duration_sec": 297.2,
+  "quality": {"grade": "good", "artifact_pct": 0.0}
+}
+```
+
+- **Files.** Text with one RR interval (ms) per line, CSV with an RR column (Polar, Elite HRV, Garmin export), or a FIT activity (`garmin_fit`: Garmin, training apps). The format is recognised from the content, not from the extension.
+- **Features.** `import.polar` opens text and CSV files, `import.garmin_fit` FIT files. The format is told from the first bytes, before the file is read: a closed one answers `403 feature_disabled`.
+- **Type.** `resting`, `orthostatic`, `workout` or `unknown`: a suggestion for the user to confirm. `reason` is cardiolab's sentence, in English.
+- **Date.** `null` when the file does not say it, never today's date: the front asks the user.
+- **Quality.** Computed once the artefacts are corrected. `artifact_pct` is the share of corrected beats.
+- **Nothing is kept.** The file is erased as soon as it is read, even after an error; its name is neither logged nor returned. The front sends it again to import it.
+- **Limits.** `IMPORT_MAX_SIZE_MB`, and 10,000 lines (about 2.5 h at rest) because the analysis time grows with the number of beats. The front should check the size first: when the API refuses a large file before its end, a browser may report a network error instead of the `413`.
+
+**FIT files** (Garmin)
+
+- **RR intervals.** A watch writes them only with HRV logging on and a chest strap. Without them, an activity that is not a workout answers `422 no_rr_intervals`: the front explains the setting.
+- **Workouts.** An activity with a sport (running, cycling…) is described by the preview (`suggested_type` `workout`; `n_beats` 0 and `quality` `null` without RR), and refused by the import: `422 workout_not_supported`. Workouts come in 0.6.0. An activity without a precise sport (`training`, breathing, other) is judged on its beats.
+- **Date.** The start of the activity, in UTC: the user confirms it.
+- **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitdecode`, through `cardiolab[garmin]`) takes 4 to 6 s per MB, and a 30-minute measurement is under 100 KB. One FIT file is read at a time. A damaged file answers `422 unreadable_file`, never `500`.
+
+**Import**
+
+```json
+{
+  "protocol": "resting",
+  "date": "2026-12-19",
+  "score": 62.4,
+  "rmssd": 41.5,
+  "mean_hr": 66.6,
+  "duration_sec": 297.2,
+  "quality": {"grade": "good", "artifact_pct": 0.0}
+}
+```
+
+- **Fields.** `protocol` is `resting` or `orthostatic`; `date` is `YYYY-MM-DD`, not in the future; `replace` is `false` by default. The `Location` header gives the address of the measurement.
+- **One measurement per day and protocol.** A resting measurement and an orthostatic test can share a day. If the day already has one of this protocol, the answer is `409 measurement_exists`, with its summary in `detail.measurement`, and nothing is written. The front warns the user, then sends the request again with `replace=true`.
+- **Score.** Readiness, 0 to 100, compared with the previous days of the same protocol (50 until there are 6 previous days). Adding or replacing a measurement recomputes the scores of the following days, and the training loads built from them, in the same transaction.
+- **What is stored.** The results and the RR intervals. The file and its name are not.
+- **Length.** At rest, 1 minute at least. 2,000 beats at most (about 30 minutes). One analysis runs at a time.
+
+**Orthostatic test**: about 5 minutes lying, then 5 minutes standing, in one recording.
+
+```json
+{
+  "protocol": "orthostatic",
+  "date": "2026-12-20",
+  "score": 62.4,
+  "standing_score": 74.5,
+  "hr_rise": {"bpm": 24.3, "level": "usual", "low_below": 5, "high_above": 30},
+  "supine": {"duration_sec": 315.0, "mean_hr": 56.2, "rmssd": 78.1, "quality": {"grade": "good", "artifact_pct": 0.0}},
+  "transition": {"duration_sec": 14.0, "peak_hr": 92.0},
+  "standing": {"duration_sec": 280.0, "mean_hr": 80.5, "rmssd": 14.2, "quality": {"grade": "good", "artifact_pct": 0.0}},
+  "duration_sec": 609.0,
+  "quality": {"grade": "good", "artifact_pct": 0.0}
+}
+```
+
+- **Change of position.** Found by cardiolab: the heart rate rises by at least 10 bpm and stays higher. Without it, or with a lying or standing phase under 4 minutes: `422 phases_not_detected`.
+- **Two scores.** `score` is the readiness, from the lying phase compared with the previous tests. `standing_score` is the response to standing and depends on no other day.
+- **Reference.** `hr_rise.level` is `low`, `usual` or `high`, with its limits. It is not a diagnosis: the front explains it, and no medical interpretation is returned.
+
+### Measurements
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| GET    | `/v1/measurements` | approved | The user's measurements, most recent first (query `protocol`, `from`, `to`, `limit`, `offset`) |
+| GET    | `/v1/measurements/{protocol}/{day}` | approved | One measurement with every computed value |
+| GET    | `/v1/measurements/{protocol}/{day}/series` | approved | The points of one chart (query `kind`, `phase`) |
+| DELETE | `/v1/measurements/{protocol}/{day}` | approved | Delete a measurement and its RR intervals → `204` |
+
+**List**
+
+```json
+{
+  "items": [
+    {"protocol": "resting", "date": "2026-12-19", "score": 62.4, "rmssd": 41.5, "mean_hr": 66.6, "duration_sec": 297.2, "quality": {"grade": "good", "artifact_pct": 0.0}}
+  ],
+  "total": 42,
+  "limit": 30,
+  "offset": 0
+}
+```
+
+- **Items.** The same summary as the import, for resting measurements and orthostatic tests. On the same day, the resting measurement comes first.
+- **Filters.** `protocol` is `resting` or `orthostatic`; `from` and `to` (`YYYY-MM-DD`) are both included. `from` after `to` → `422 invalid_period`.
+- **Pages.** `limit` is 30 by default, 100 at most; `total` counts every measurement found by the filters.
+
+**Detail**: the summary, plus `spectral_method` and `metrics`, the 19 values computed by cardiolab: `rmssd`, `ln_rmssd`, `sdnn`, `pnn50`, `mean_hr`, `vlf`, `lf`, `hf`, `lf_hf`, `hf_pct`, `lf_nu`, `hf_nu`, `hf_hr`, `sd1`, `sd2`, `sd_ratio`, `dfa_alpha1`, `apen`, `sampen`. Their units are in the OpenAPI schema (`HrvMetrics`); a value that cannot be computed is `null`. An orthostatic test has `metrics` in `supine` and `standing`, and `changes` between the two:
+
+```json
+{
+  "changes": {"delta_rmssd": 34.3, "hf_response_pct": -97.3, "hf_hr_pct_change": 97.9, "lf_hr_pct_change": -99.1, "lf_hf_ratio_change": 0.42}
+}
+```
+
+- **Rights.** An approved account is enough: no agreement and no feature. A user can see and delete their data while the import is closed. Another user's measurement answers `404 measurement_not_found`, as one that does not exist.
+- **Deletion.** Definitive, RR intervals included; the front asks for confirmation. The scores of the following days of the same protocol are recomputed, and so are the training loads built from them. The load of the deleted day is cleared (`trimp = null`) until a new measurement of that day is imported. Deleting again answers `404`.
+- **Not in the admin journal.** Imports and deletions by a user of their own data are not recorded in the audit journal: together, they would form the user's measurement history.
+
+**Chart series**: computed on demand from the stored RR intervals, nothing more is stored. The API returns points only; the site draws interactive charts and shows each point's exact values on hover.
+
+| `kind` | Points | Other fields |
+|--------|--------|--------------|
+| `rr`, `hr` | `t` (s) and `values` (ms or bpm), one per beat, over the whole measurement | `corrected_sec`, `duration_sec`, `phases` (test only) |
+| `spectrum` | `freqs` (Hz) and `psd` (ms²/Hz), up to 0.4 Hz | `method`, `bands`, `band_powers` (ms²) |
+| `poincare` | `rr_n` and `rr_n1` (ms), each interval against the next | `sd1`, `sd2`, `sd_ratio`, `center` |
+
+```json
+{
+  "kind": "hr",
+  "units": {"t": "s", "values": "bpm", "corrected_sec": "s"},
+  "t": [0.912, 1.808, 2.731],
+  "values": [65.79, 66.96, 65.01],
+  "corrected_sec": [],
+  "duration_sec": 609.9,
+  "phases": {"supine": {"start_sec": 0.0, "end_sec": 317.0}, "transition": {"start_sec": 317.0, "end_sec": 329.0}, "standing": {"start_sec": 329.0, "end_sec": 609.9}}
+}
+```
+
+- **The beats of the analysis.** Artefacts corrected and impossible values removed, as cardiolab does: the values of the detail are found again (band powers are the areas of the spectrum; SD1 and SD2 those of the cloud). `corrected_sec` gives the times of the corrected beats, for the site to mark them.
+- **Orthostatic test.** `phases` places the lying, transition and standing phases on the time axis. The spectrum and the cloud are those of one phase: `phase=supine` (default) or `standing`.
+- **Refusals.** `422 phase_not_available` for a phase on a resting measurement or a series over time; `404 raw_data_missing` for a measurement without stored RR intervals (older imports); `422 phases_not_detected` if the current cardiolab no longer finds the phases of a test.
 
 ### Administration
 
@@ -325,8 +506,16 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Account status not allowed on this route | 403 | `account_pending`, `account_rejected`, `account_suspended` |
 | Not an administrator | 403 | `admin_only` |
 | Feature switched off for this account | 403 | `feature_disabled` |
+| Writing health data without one of the required agreements | 403 | `consent_required` (+ `consent_type`) |
 | Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found`, `not_found` (waiting list) |
+| Measurement that does not exist, or of another user; measurement without stored RR intervals (chart series) | 404 | `measurement_not_found`, `raw_data_missing` |
 | Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
+| Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
+| Uploaded file over `IMPORT_MAX_SIZE_MB`, or FIT file over 1 MB | 413 | `file_too_large` (+ `max_size_mb`) |
+| Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
+| Importing with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
+| File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; FIT activity with a sport | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
+| Measurements: `from` after `to`; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `phase_not_available` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |
@@ -413,6 +602,7 @@ Agreements are dated and versioned, as proof of consent (GDPR art. 7.1). There a
 Rules:
 - **Append only.** Each change adds a row with `version`, `granted`, `recorded_at` (server time) and `source` (`signup`, `profile` or `reconsent`). A database trigger refuses any update. The current state of a document is its latest row; a document never answered shows `granted: null`.
 - **Version in force.** The `consent_versions` setting (table `app_settings`) gives the current version of each document, and only that version can be agreed to (`422 consent_version_mismatch` otherwise). This way, a page showing an old text cannot record an agreement to it. When a document gets a new version, earlier answers show `up_to_date: false`, and agreeing again is recorded as a `reconsent`.
+- **Needed to record.** Routes that write health data need the three required agreements, whatever their version (`403 consent_required` otherwise). Reading, and deleting the account, never do.
 - **Withdrawal.** `contact` and `newsletter` can be withdrawn at any time. Withdrawing a required agreement answers `409 use_account_deletion`: the service cannot be used without it, so the front offers account deletion instead.
 - **No-ops.** Sending the current state again writes nothing.
 - **Restricted accounts.** Rejected and suspended accounts can read their agreements but not change them.
@@ -484,6 +674,7 @@ The initial list follows the site's menu (`readiness`, `training.*`, `tests.*`, 
 | `beta_survey_responses` | `A006` | Beta survey answers, one row per user (+ `survey_version` setting) |
 | — | `A007` | `registration` setting (closed by default, manual approval): see [Registration periods](#registration-periods) |
 | `waitlist` | `A008` | Waiting list: address, consent date, sending in progress. See [Waiting list](#waiting-list) |
+| — | `A009` | Removes the `import.garmin_csv` feature: Garmin CSV files are read under `import.polar` |
 | `api_schema_migrations` | migration runner | Applied API migrations, with their checksums |
 | `hrv_*`, `user_profiles`, `schema_migrations` | cardiolab | Health data and cardiolab's own migrations |
 
@@ -500,6 +691,29 @@ uv run python -m app.migrate --all         # also privileged ones, with a single
 - A migration that needs an administrator role (`*.privileged.sql`) is applied only with `--privileged`, never by the application role. There are none today.
 - With Docker: `docker run --rm --env-file .env.docker cardioanalysis-api python -m app.migrate`.
 
+cardiolab's tables have their own migrations, shipped in the package. Apply them on a new database and after each cardiolab upgrade:
+
+```bash
+uv run python -c "from app.services.db import get_repository
+with get_repository() as repo: print(repo.run_migrations() or 'up to date')"
+```
+
+When a cardiolab release changes how a protocol is computed, its CHANGELOG says so: recompute the stored sessions from their RR intervals, API stopped, for every account. Use `dry_run=True` first to see the count without writing; the command prints counts only, no user id:
+
+```bash
+uv run python - <<'EOF'
+from contextlib import closing
+from cardiolab.database import reprocess_sessions
+from app.services.accounts import AccountRepository
+from app.services.db import get_connection, get_repository
+with closing(get_connection()) as conn:
+    users = [a.user_id for a in AccountRepository(conn).list_accounts()]
+with get_repository() as repo:
+    reports = [reprocess_sessions(repo, u, protocol="orthostatic", dry_run=False) for u in users]
+print(f"{len(users)} accounts, {sum(len(r.sessions) for r in reports)} sessions reprocessed")
+EOF
+```
+
 
 ## Tests
 
@@ -511,7 +725,7 @@ uv run python -m app.migrate --all         # also privileged ones, with a single
 
 ```bash
 uv run pytest                                    # unit + integration
-uv run pytest -m "not integration"               # unit only, no database
+uv run pytest -m "not integration and not keycloak"   # unit only, no database
 uv run pytest -m keycloak                        # end-to-end, with the real Keycloak
 uv run pytest --cov --cov-report=term-missing    # coverage on app/ (minimum 80 %)
 ```
@@ -537,15 +751,11 @@ uv add --dev <package>                     # add a dev tool
 uv lock --upgrade-package <package> && uv sync   # upgrade one dependency
 ```
 
-Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`. `uv.lock` is committed and never edited by hand.
-
-Conventions:
+The development guide is in [docs/developpement/](docs/README.md#développement), in French: layers, writing a route, migrations, tests, workflow and decisions. In short:
 - Code, docstrings (Google style), README and CHANGELOG are in English.
-- Business errors use `{"detail": {"code", "message"}}`.
-- Logs never contain a user id, e-mail, token or secret.
-- SQL is always parameterised.
 - The user always comes from the token.
-- New business routes depend on `require_feature`.
+- New business routes depend on `require_feature`; those recording health data also on `require_agreements`.
+- Logs never contain a user id, e-mail, token or secret.
 
 
 ## CI/CD and Docker image
@@ -577,7 +787,7 @@ The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embe
 | v0.1.0  | ✅ Project scaffold, `/health`, GitLab CI |
 | v0.2.0  | ✅ Authentication (JWT verification, `/me`), Docker image, Python 3.13 and uv |
 | v0.3.0  | ✅ **Accounts and beta**: `/v1` prefix and API migrations, move to Keycloak, accounts and statuses, administration and audit, account deletion, consents, feature flags, beta survey, e-mails, registration periods, waiting list |
-| v0.4.0  | **Profile and import**: `PUT /me/profile`, two-step file import (preview, then commit) using the cardiolab parsers and analyses, `/measurements`, raw file storage |
+| v0.4.0  | ✅ **Profile and import**: sports profile, two-step import (preview, then import) of resting measurements and orthostatic tests from RR text, CSV and Garmin FIT files, `/measurements` (list, detail, deletion, chart series), CORS, logs without client address |
 | v0.5.0  | **Fitness**: readiness (today and history), baseline, monitoring, CSV export |
 | v0.6.0  | **Training**: workouts, training load (ATL/CTL/TSB), calendar, sports reference |
 | v0.7.0  | **GDPR and beta**: personal data export, purge after 30 days, versioned legal texts and consent renewal, beta statistics — **beta opening** |

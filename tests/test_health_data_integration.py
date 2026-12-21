@@ -1,0 +1,418 @@
+"""Integration tests of cardiolab data (erasure, profile), against a real Postgres.
+
+Activated when ``DB_HOST_TEST`` is set. The tables are built by cardiolab's
+own migrations as temporary tables: ``search_path`` is limited to ``pg_temp``,
+so the real tables cannot be reached and nothing is left after the test. A
+cardiolab upgrade that adds a user table is therefore covered without any
+change here.
+"""
+
+import os
+import random
+import threading
+import uuid
+from collections.abc import Iterator
+from contextlib import nullcontext
+from dataclasses import replace
+from datetime import date, timedelta
+
+import psycopg2
+import pytest
+from cardiolab.database import reprocess_sessions
+from cardiolab.database.repository import HRVRepository
+from cardiolab.sensors_tools import Recording
+from cardiolab.signals.quality import signal_quality
+from cardiolab.signals.rr import RRSeries
+
+from app.routers.measurement_views import summary
+from app.services import db
+from app.services.measurements import (
+    MeasurementExistsError,
+    analyse_recording,
+    delete_measurement,
+    list_measurements,
+    record_measurement,
+)
+from app.services.profile import (
+    Profile,
+    ProfileValues,
+    RecalculationRequiredError,
+    load_profile,
+    save_profile,
+)
+from app.services.series import measurement_series
+
+# Values of the required columns, by type; text columns receive the user id, so
+# that keys such as activity_id differ between users.
+_VALUES = {
+    "date": "2026-01-15",
+    "ARRAY": [800.0, 810.0],
+}
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        not os.getenv("DB_HOST_TEST"),
+        reason=(
+            "Set DB_HOST_TEST (+ DB_NAME_TEST, DB_USER_TEST, DB_PASSWORD_TEST) "
+            "to run integration tests"
+        ),
+    ),
+]
+
+
+@pytest.fixture
+def repo(monkeypatch: pytest.MonkeyPatch) -> Iterator[HRVRepository]:
+    """Open a repository on temporary tables, used by ``erase_health_data``."""
+    repository = HRVRepository(
+        host=os.environ["DB_HOST_TEST"],
+        database=os.environ["DB_NAME_TEST"],
+        user=os.environ["DB_USER_TEST"],
+        password=os.environ["DB_PASSWORD_TEST"],
+        port=int(os.environ.get("DB_PORT_TEST", "5432")),
+    )
+    with repository as opened:
+        with opened._conn.cursor() as cur:
+            cur.execute("SET search_path TO pg_temp")
+        opened.run_migrations()
+        monkeypatch.setattr(db, "get_repository", lambda: nullcontext(opened))
+        yield opened
+
+
+def _user_tables(cur) -> list[str]:
+    """Return every table with a ``user_id`` column, read from the database."""
+    cur.execute(
+        "SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid "
+        "WHERE c.relnamespace = pg_my_temp_schema() AND c.relkind = 'r' "
+        "AND a.attname = 'user_id' ORDER BY 1"
+    )
+    return [row[0] for row in cur.fetchall()]
+
+
+def _insert_row(cur, table: str, user_id: str) -> None:
+    """Insert one row with only the required columns."""
+    cur.execute(
+        "SELECT column_name, data_type FROM information_schema.columns "
+        "WHERE table_schema = pg_my_temp_schema()::regnamespace::text "
+        "AND table_name = %s AND is_nullable = 'NO' AND column_default IS NULL",
+        (table,),
+    )
+    values = {**_VALUES, "text": user_id}
+    row = {name: values[data_type] for name, data_type in cur.fetchall()}
+    columns = ", ".join(row)
+    marks = ", ".join(["%s"] * len(row))
+    cur.execute(
+        f"INSERT INTO {table} ({columns}) VALUES ({marks})",  # noqa: S608
+        tuple(row.values()),
+    )
+
+
+def _count(cur, table: str, user_id: str) -> int:
+    cur.execute(
+        f"SELECT count(*) FROM {table} WHERE user_id = %s",  # noqa: S608
+        (user_id,),
+    )
+    return cur.fetchone()[0]
+
+
+def test_erasure_leaves_no_row_in_any_user_table(repo: HRVRepository) -> None:
+    """One row per table for two users: only the erased user's rows go."""
+    erased, kept = str(uuid.uuid4()), str(uuid.uuid4())
+    with repo._conn.cursor() as cur:
+        tables = _user_tables(cur)
+        for table in tables:
+            _insert_row(cur, table, erased)
+            _insert_row(cur, table, kept)
+
+        counts = db.erase_health_data(erased)
+
+        assert {"hrv_autonomic_tests", "hrv_hr_max_tests"} <= set(tables)
+        assert counts == dict.fromkeys(tables, 1)
+        assert {t: _count(cur, t, erased) for t in tables} == dict.fromkeys(tables, 0)
+        assert {t: _count(cur, t, kept) for t in tables} == dict.fromkeys(tables, 1)
+
+
+def test_profile_is_saved_read_back_and_locked(repo: HRVRepository) -> None:
+    """Every value survives the real table; a session locks the load method."""
+    user_id = str(uuid.uuid4())
+    values = ProfileValues(
+        primary_protocol="orthostatic",
+        load_method="banister",
+        sex="female",
+        birth_year=1990,
+        height_cm=170.5,
+        weight_kg=62.3,
+        hr_max=188,
+        hr_rest=52,
+    )
+    assert load_profile(repo, user_id) is None
+
+    saved = save_profile(repo, user_id, values)
+
+    assert load_profile(repo, user_id) == saved == Profile(values, "provided")
+    with repo._conn.cursor() as cur:
+        _insert_row(cur, "hrv_training_sessions", user_id)
+    with pytest.raises(RecalculationRequiredError):
+        save_profile(repo, user_id, replace(values, load_method="rpe", hr_rest=50))
+    assert load_profile(repo, user_id) == saved
+    lighter = replace(values, weight_kg=61.0)
+    assert save_profile(repo, user_id, lighter).values == lighter
+
+
+def _recording(seed: int, protocol: str = "resting") -> Recording:
+    """Five minutes at rest, then five standing for a test; one per seed."""
+    rng = random.Random(seed)  # noqa: S311 — not cryptographic
+    centre, spread = rng.randint(850, 1000), rng.randint(30, 90)
+    values = [centre + rng.uniform(-spread, spread) for _ in range(330)]
+    if protocol == "orthostatic":
+        up = centre - rng.randint(180, 260)
+        values += [up + rng.uniform(-15, 15) for _ in range(450)]
+    rr = RRSeries(values)
+    return Recording(
+        rr=rr,
+        date=None,
+        n_beats=len(values),
+        duration_sec=float(rr.duration),
+        quality=signal_quality(rr),
+        suggested_type=protocol,
+        reason="",
+    )
+
+
+def _import(
+    repo,
+    user_id: str,
+    day: date,
+    seed: int,
+    *,
+    replace: bool = False,
+    protocol: str = "resting",
+):
+    recording = _recording(seed, protocol)
+    analysis = analyse_recording(protocol, recording)
+    return record_measurement(
+        repo, user_id, protocol, day, recording, analysis, replace=replace
+    )
+
+
+def test_imports_give_the_scores_of_a_full_reprocessing(repo: HRVRepository) -> None:
+    """Days in order, then one in the past, then a replacement.
+
+    cardiolab's own reprocessing, which analyses everything again, finds
+    nothing to change: scores of the next days and training loads included.
+    """
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    start = date(2026, 1, 1)
+    days = [start + timedelta(days=i) for i in range(20)]
+    save_profile(repo, user_id, ProfileValues())
+    activity = repo.save_training_session(user_id, days[15].isoformat(), 60)
+    _import(repo, other, days[5], seed=99)
+    for i, day in enumerate(days):
+        if i != 7:
+            _import(repo, user_id, day, seed=i)
+    before = {f.date: f.score for f in repo.load_features(user_id)}
+
+    _, replaced = _import(repo, user_id, days[7], seed=7)
+    assert not replaced
+    _, replaced = _import(repo, user_id, days[9], seed=1000, replace=True)
+    assert replaced
+
+    after = {f.date: f.score for f in repo.load_features(user_id)}
+    assert len(after) == 20
+    assert before[str(days[6])] == after[str(days[6])]
+    assert before[str(days[15])] != after[str(days[15])]
+    (session,) = repo.load_training_sessions(user_id)
+    assert session["activity_id"] == activity
+    assert session["trimp"] is not None
+    report = reprocess_sessions(repo, user_id, dry_run=True)
+    assert {s.status for s in report.sessions} == {"unchanged"}
+    assert len(report.sessions) == 21
+    assert len(repo.load_features(other)) == 1
+
+
+def test_second_import_of_a_day_changes_nothing(repo: HRVRepository) -> None:
+    """Without confirmation, results and RR intervals stay the first ones."""
+    user_id, day = str(uuid.uuid4()), date(2026, 1, 1)
+    first, _ = _import(repo, user_id, day, seed=1)
+    rr = repo.load_raw_session(user_id, day.isoformat(), "resting").intervals
+
+    with pytest.raises(MeasurementExistsError) as caught:
+        _import(repo, user_id, day, seed=2)
+
+    assert caught.value.existing == first
+    assert repo.load_features(user_id) == [first]
+    kept = repo.load_raw_session(user_id, day.isoformat(), "resting").intervals
+    assert list(kept) == list(rr)
+    (raw,) = repo.list_raw_sessions(user_id)
+    assert raw["source_file"] is None
+
+
+def test_orthostatic_imports_give_the_scores_of_a_full_reprocessing(
+    repo: HRVRepository,
+) -> None:
+    """Same for the tests, main measurement here, beside resting ones."""
+    user_id, start = str(uuid.uuid4()), date(2026, 1, 1)
+    days = [start + timedelta(days=i) for i in range(12)]
+    save_profile(repo, user_id, ProfileValues(primary_protocol="orthostatic"))
+    repo.save_training_session(user_id, days[10].isoformat(), 60)
+    for i, day in enumerate(days):
+        _import(repo, user_id, day, seed=100 + i)
+        if i != 3:
+            _import(repo, user_id, day, seed=i, protocol="orthostatic")
+    resting = repo.load_features(user_id)
+    before = {t.date: t for t in repo.load_orthostatic(user_id)}
+
+    _import(repo, user_id, days[3], seed=3, protocol="orthostatic")
+    _, replaced = _import(
+        repo, user_id, days[5], seed=1000, protocol="orthostatic", replace=True
+    )
+    assert replaced
+
+    after = {t.date: t for t in repo.load_orthostatic(user_id)}
+    last = str(days[11])
+    assert len(after) == 12
+    # repr: a value that cannot be computed (NaN) is not equal to itself
+    assert repr(before[str(days[2])]) == repr(after[str(days[2])])
+    assert before[last].readiness_score != after[last].readiness_score
+    assert before[last].score == after[last].score
+    assert repo.load_features(user_id) == resting
+    (session,) = repo.load_training_sessions(user_id)
+    assert session["trimp"] is not None
+    report = reprocess_sessions(repo, user_id, dry_run=True)
+    assert {s.status for s in report.sessions} == {"unchanged"}
+    assert len(report.sessions) == 25
+
+
+@pytest.mark.parametrize("protocol", ["resting", "orthostatic"])
+def test_deletion_gives_the_scores_of_a_full_reprocessing(
+    repo: HRVRepository, protocol: str
+) -> None:
+    """One day deleted: its RR go, the next scores and the loads are recomputed.
+
+    The other protocol of that day and the other user are not touched.
+    """
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(12)]
+    gone = days[5].isoformat()
+    save_profile(repo, user_id, ProfileValues(primary_protocol=protocol))
+    repo.save_training_session(user_id, gone, 60)
+    repo.save_training_session(user_id, days[9].isoformat(), 60)
+    for i, day in enumerate(days):
+        _import(repo, user_id, day, seed=i, protocol=protocol)
+    second = "resting" if protocol == "orthostatic" else "orthostatic"
+    _import(repo, user_id, days[5], seed=50, protocol=second)
+    _import(repo, other, days[5], seed=99, protocol=protocol)
+    before = list_measurements(repo, user_id, protocol)
+    kept = repr(list_measurements(repo, user_id, second))
+
+    assert delete_measurement(repo, user_id, protocol, days[5])
+    assert not delete_measurement(repo, user_id, protocol, days[5])
+
+    after = list_measurements(repo, user_id, protocol)
+    assert len(after) == 11
+    assert gone not in {measurement.date for _, measurement in after}
+    assert repr(after[-5:]) == repr(before[-5:])  # the days before
+    assert repo.load_raw_session(user_id, gone, protocol) is None
+    assert repr(list_measurements(repo, user_id, second)) == kept
+    assert len(list_measurements(repo, other)) == 1
+    loads = {s["date"]: s["trimp"] for s in repo.load_training_sessions(user_id)}
+    assert loads[gone] is None
+    assert loads[days[9].isoformat()] is not None
+    report = reprocess_sessions(repo, user_id, dry_run=True)
+    # "pending": the load of the deleted day, already cleared (nothing to write)
+    pending = [s for s in report.sessions if s.status == "pending"]
+    assert [(s.date, s.changed_fields) for s in pending] == [(gone, [])]
+    assert {s.status for s in report.sessions} == {"unchanged", "pending"}
+
+
+@pytest.mark.parametrize("protocol", ["resting", "orthostatic"])
+def test_series_show_the_stored_values(repo: HRVRepository, protocol: str) -> None:
+    """RR read back from the database: the charts give the recorded values."""
+    user_id, day = str(uuid.uuid4()), date(2026, 1, 1)
+    stored, _ = _import(repo, user_id, day, seed=3, protocol=protocol)
+    main = stored.supine if protocol == "orthostatic" else stored
+
+    over_time = measurement_series(repo, user_id, protocol, day, "rr")
+    spectrum = measurement_series(repo, user_id, protocol, day, "spectrum")
+    cloud = measurement_series(repo, user_id, protocol, day, "poincare")
+
+    duration = summary(protocol, day, stored).duration_sec
+    assert over_time.analysed.rr.duration == pytest.approx(duration)
+    assert (over_time.analysed.phases is None) == (protocol == "resting")
+    powers = spectrum.spectrum.band_powers
+    assert (powers["LF"], powers["HF"]) == pytest.approx((main.lf, main.hf))
+    assert (cloud.poincare.sd1, cloud.poincare.sd2) == pytest.approx(
+        (main.sd1, main.sd2)
+    )
+    assert measurement_series(repo, str(uuid.uuid4()), protocol, day, "rr") is None
+
+
+@pytest.mark.parametrize("protocol", ["resting", "orthostatic"])
+def test_failed_import_leaves_nothing(
+    repo: HRVRepository, monkeypatch: pytest.MonkeyPatch, protocol: str
+) -> None:
+    """An error at the last step: everything already written is undone."""
+    user_id = str(uuid.uuid4())
+    save_profile(repo, user_id, ProfileValues(primary_protocol=protocol))
+    for day in range(1, 9):
+        _import(repo, user_id, date(2026, 1, day), seed=day, protocol=protocol)
+    repo.save_training_session(user_id, "2026-01-08", 60)
+    repo._conn.commit()
+
+    def state() -> list[str]:
+        # repr: a value that cannot be computed (NaN) is not equal to itself
+        return [
+            repr(load(user_id))
+            for load in (
+                repo.load_features,
+                repo.load_orthostatic,
+                repo.list_raw_sessions,
+                repo.load_training_sessions,
+            )
+        ]
+
+    def fail(*_args: object, **_fields: object) -> None:
+        raise psycopg2.OperationalError("connection lost")
+
+    before = state()
+    monkeypatch.setattr(repo, "update_training_session", fail)
+    with pytest.raises(psycopg2.OperationalError):
+        _import(repo, user_id, date(2026, 1, 2), 99, protocol=protocol, replace=True)
+    assert state() != before  # written, not committed
+    repo._conn.rollback()  # what leaving the ``with`` block does on an error
+
+    assert state() == before
+
+
+def test_user_lock_makes_the_second_request_wait() -> None:
+    """Same user: one at a time. Another user is not blocked."""
+
+    def connect():
+        return psycopg2.connect(
+            host=os.environ["DB_HOST_TEST"],
+            dbname=os.environ["DB_NAME_TEST"],
+            user=os.environ["DB_USER_TEST"],
+            password=os.environ["DB_PASSWORD_TEST"],
+            port=int(os.environ.get("DB_PORT_TEST", "5432")),
+        )
+
+    user_id = str(uuid.uuid4())
+    first, second, third = connect(), connect(), connect()
+    entered = threading.Event()
+
+    def wait_for_lock() -> None:
+        with db.user_lock(second, user_id):
+            entered.set()
+
+    thread = threading.Thread(target=wait_for_lock)
+    try:
+        with db.user_lock(first, user_id):
+            thread.start()
+            with db.user_lock(third, str(uuid.uuid4())):
+                pass
+            assert not entered.wait(0.5)
+        assert entered.wait(5)
+    finally:
+        thread.join(5)
+        for conn in (first, second, third):
+            conn.close()

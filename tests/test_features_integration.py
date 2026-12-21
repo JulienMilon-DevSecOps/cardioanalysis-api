@@ -246,3 +246,24 @@ def test_overrides_go_with_the_account(conn, features: FeatureRepository) -> Non
     )
 
     assert features.list_overrides() == []
+
+
+def test_garmin_csv_feature_is_removed(conn, features: FeatureRepository) -> None:
+    """A009: the key goes with its overrides; the other features stay."""
+    user_id = _account(conn)
+    actor = str(uuid.uuid4())
+    features.set_override("import.garmin_csv", user_id, enabled=True, actor_id=actor)
+    features.set_override("import.polar", user_id, enabled=True, actor_id=actor)
+    before = {f.key for f in features.list_features()}
+
+    with conn.cursor() as cur:
+        cur.execute(
+            _migration("A009__remove_garmin_csv_feature.sql").replace(
+                "features", _FEATURES
+            )
+        )
+
+    after = {f.key for f in features.list_features()}
+    assert before - after == {"import.garmin_csv"}
+    assert "import.garmin_fit" in after
+    assert features.overrides_for(user_id) == {"import.polar": True}

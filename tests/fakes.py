@@ -6,6 +6,10 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from cardiolab.database.repository import OrthostaticRecord
+from cardiolab.protocols.resting import HRVFeatures
+from cardiolab.signals.rr import RRSeries
+
 from app.services.accounts import (
     Account,
     AccountAction,
@@ -677,3 +681,149 @@ class FakeWaitlistRepository:
     def opened(self) -> Iterator["FakeWaitlistRepository"]:
         """Stand-in for the connection opened after the response."""
         yield self
+
+
+class FakeHRVRepository:
+    """The part of cardiolab's ``HRVRepository`` the API uses, in memory.
+
+    ``get_repository`` can be replaced by ``lambda: fake``: the same store is
+    reopened by every ``with``.
+    """
+
+    def __init__(self) -> None:
+        """Start without any profile, training session or measurement."""
+        self.profiles: dict[str, dict] = {}
+        self.sessions: dict[str, list[dict]] = {}
+        self.features: dict[tuple[str, str], HRVFeatures] = {}
+        self.orthostatic: dict[tuple[str, str], OrthostaticRecord] = {}
+        self.raw: dict[tuple[str, str, str], dict] = {}
+
+    def __enter__(self) -> "FakeHRVRepository":
+        """Support ``with get_repository() as repo``."""
+        return self
+
+    def __exit__(self, *exc_info: object) -> bool:
+        """Nothing to close."""
+        return False
+
+    def load_user_profile(self, user_id: str) -> dict | None:
+        """Return a copy of the stored row, or ``None``."""
+        row = self.profiles.get(user_id)
+        return dict(row) if row else None
+
+    def load_training_sessions(self, user_id: str) -> list[dict]:
+        """Return the user's sessions."""
+        return list(self.sessions.get(user_id, []))
+
+    def save_user_profile(self, user_id: str, **fields: object) -> None:
+        """Replace the stored row."""
+        self.profiles[user_id] = {"user_id": user_id, **fields}
+
+    def update_training_session(self, activity_id: str, **fields: object) -> bool:
+        """Change fields of a session."""
+        for sessions in self.sessions.values():
+            for session in sessions:
+                if session["activity_id"] == activity_id:
+                    session.update(fields)
+                    return True
+        return False
+
+    def save_raw_session(
+        self, rr, user_id: str, date: str, protocol: str, **fields: object
+    ) -> None:
+        """Replace the RR intervals of a day."""
+        self.raw[(user_id, date, protocol)] = {
+            "date": date,
+            "rr": list(rr.intervals),
+            **fields,
+        }
+
+    def load_raw_session(self, user_id: str, date: str, protocol: str):
+        """Return the RR intervals of a day, or ``None``."""
+        row = self.raw.get((user_id, date, protocol))
+        return row and RRSeries(row["rr"])
+
+    def list_raw_sessions(self, user_id: str, protocol: str) -> list[dict]:
+        """Return the stored recordings of a protocol, oldest first."""
+        return [
+            row
+            for (user, _, proto), row in sorted(self.raw.items())
+            if (user, proto) == (user_id, protocol)
+        ]
+
+    def save_features(self, features, user_id: str) -> None:
+        """Replace the results of one or several days."""
+        for item in features if isinstance(features, list) else [features]:
+            self.features[(user_id, item.date)] = replace(item)
+
+    def load_features(self, user_id: str) -> list[HRVFeatures]:
+        """Return copies of the results, oldest first."""
+        return [
+            replace(item)
+            for (user, _), item in sorted(self.features.items())
+            if user == user_id
+        ]
+
+    def load_features_for_date(self, user_id: str, date: str) -> HRVFeatures | None:
+        """Return a copy of the results of a day, or ``None``."""
+        item = self.features.get((user_id, date))
+        return replace(item) if item else None
+
+    def save_orthostatic(self, result, user_id: str, date: str) -> None:
+        """Replace the test of a day; its RR intervals are not kept in it."""
+        supine, transition, standing = (
+            result.phases.supine,
+            result.phases.transition,
+            result.phases.standing,
+        )
+        self.orthostatic[(user_id, date)] = OrthostaticRecord(
+            date=date,
+            supine=replace(supine.features, date=date, duration=supine.duration_sec),
+            standing=replace(
+                standing.features, date=date, duration=standing.duration_sec
+            ),
+            transition_features=transition.features,
+            transition_start_sec=transition.start_sec,
+            transition_end_sec=transition.end_sec,
+            transition_duration_sec=transition.duration_sec,
+            transition_delta_hr=transition.delta_hr,
+            transition_peak_hr=transition.peak_hr,
+            hr_response=result.hr_response,
+            lf_hf_ratio_change=result.lf_hf_ratio_change,
+            hf_response_pct=result.hf_response_pct,
+            hf_hr_pct_change=result.hf_hr_pct_change,
+            lf_hr_pct_change=result.lf_hr_pct_change,
+            delta_rmssd=result.delta_rmssd,
+            interpretation=result.interpretation,
+            score=result.score,
+            quality=result.quality,
+            readiness_score=result.readiness_score,
+        )
+
+    def load_orthostatic(self, user_id: str) -> list[OrthostaticRecord]:
+        """Return copies of the tests, oldest first."""
+        return [
+            replace(item)
+            for (user, _), item in sorted(self.orthostatic.items())
+            if user == user_id
+        ]
+
+    def load_orthostatic_for_date(
+        self, user_id: str, date: str
+    ) -> OrthostaticRecord | None:
+        """Return a copy of the test of a day, or ``None``."""
+        item = self.orthostatic.get((user_id, date))
+        return replace(item) if item else None
+
+    def update_orthostatic_readiness(self, user_id: str, scores: dict) -> int:
+        """Change only the readiness of the given days."""
+        for day, score in scores.items():
+            self.orthostatic[(user_id, day)].readiness_score = score
+        return len(scores)
+
+    def delete_measurement(self, user_id: str, protocol: str, date: str) -> bool:
+        """Delete the results and the RR intervals of a day."""
+        results = self.orthostatic if protocol == "orthostatic" else self.features
+        found = results.pop((user_id, date), None)
+        raw = self.raw.pop((user_id, date, protocol), None)
+        return found is not None or raw is not None

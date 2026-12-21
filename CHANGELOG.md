@@ -5,7 +5,136 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-21
+
+**Upgrading from 0.3.0**: apply the API migration `A009` (`python -m app.migrate`) and the
+cardiolab migrations (`V008` to `V010`), then reprocess the stored orthostatic tests
+(`reprocess_sessions`, protocol `orthostatic`, see "Changed — cardiolab 0.14.0"). The commands
+are in the README, "Database and migrations".
+
+### Changed — Required agreements
+
+* Recording a measurement or the sports profile needs the **three** required agreements
+  (`age_18`, `terms`, `health_data`), no longer `health_data` alone. `403 consent_required` gives
+  the first missing one in `consent_type`. Existing accounts without them must agree first.
+* `require_agreements` replaces `require_consent` (`app/dependencies.py`). A test checks that
+  every route writing health data uses it.
+
+### Changed — Local stack
+
+* **`IDENTITY_DIR` has no default any more**: set it in `.env` to let the tests start your local
+  PostgreSQL and Keycloak. Containers are found by service name, whatever the project name.
+
+### Added — Import of an orthostatic test
+
+* **`POST /v1/imports`** accepts `protocol=orthostatic`: one recording, lying then standing. The
+  answer gives the readiness (lying phase, compared with the previous tests), the response to
+  standing, the rise of the heart rate with its references, and the phases.
+  `422 phases_not_detected` without a change of position or with a phase under 4 minutes.
+* A resting measurement and an orthostatic test can share a day. The scores of the following
+  tests, and the training loads when the test is the main measurement, are recomputed.
+* The response is one schema per protocol, told apart by `protocol`.
+
+### Added — Measurements: list, detail and deletion
+
+* **`GET /v1/measurements`**: resting measurements and orthostatic tests, most recent first, with
+  the summary of the import. Filters `protocol`, `from`, `to`; pages `limit` (30, at most 100) and
+  `offset`; `total`. `422 invalid_period` when `from` is after `to`.
+* **`GET /v1/measurements/{protocol}/{day}`**: the summary plus every computed value with its
+  unit, for each phase of an orthostatic test, and the changes between the phases.
+* **`DELETE /v1/measurements/{protocol}/{day}`**: deletes the results and the RR intervals →
+  `204`. The following scores and their training loads are recomputed; the load of the deleted
+  day is cleared until a new measurement of that day.
+* Approved account only: no agreement or feature needed. Another user's measurement answers
+  `404 measurement_not_found`.
+* A user's imports and deletions are not recorded in the admin journal (test).
+
+### Added — Garmin FIT files
+
+* The preview and the import read **FIT activities** (`garmin_fit`) holding RR intervals, at rest
+  or for an orthostatic test. Dependency `cardiolab[garmin]` 0.14.0 (`fitdecode`, which
+  replaces `fitparse`), installed in the image.
+* An activity with a sport is a workout: described by the preview, refused by the import
+  (`422 workout_not_supported`). Without RR intervals: `422 no_rr_intervals`.
+* FIT files: 1 MB at most, read one at a time; a damaged file answers `422 unreadable_file`.
+* One feature per format: `import.polar` (text and CSV) and `import.garmin_fit`, checked from
+  the first bytes of the file (`require_import_feature`, `check_feature`).
+
+### Removed
+
+* Feature `import.garmin_csv` (migration `A009`): a Garmin CSV has an RR column and is read under
+  `import.polar`.
+
+### Added — Chart series of a measurement
+
+* **`GET /v1/measurements/{protocol}/{day}/series?kind=rr|hr|spectrum|poincare`**: the points of
+  a chart, computed on demand from the stored RR intervals, with their units. The beats are those
+  of the analysis (artefacts corrected): the band powers and SD1/SD2 of the detail are found
+  again. Corrected beats are marked by their time.
+* Orthostatic test: phase limits on the time axis; spectrum and Poincaré cloud of one phase
+  (`phase=supine`, default, or `standing`).
+* `404 raw_data_missing` without stored RR intervals; `422 phase_not_available`.
+
+### Security — Server logs
+
+* uvicorn's access lines keep the time, method, route template and status, but no client address
+  and no value from the URL (user ids, measurement dates, query strings) (`app/access_log.py`).
+
+### Fixed — Logs
+
+* cardiolab's physiological warnings, which quote values of the recording, are no longer written
+  to the logs.
+
+### Added — Documentation
+
+* **`docs/`** (in French): functional specifications with numbered rules, and a manual test page
+  for each, run locally with throwaway accounts.
+* **`docs/developpement/`**: development guide (layers, writing a route, authentication,
+  migrations, local environment, tests, workflow, troubleshooting, decisions).
+
+### Added — Import of a resting measurement
+
+* **`POST /v1/imports`**: analyses a recording and stores its results and RR intervals, one
+  measurement per day. An existing one is replaced only with `replace=true`
+  (`409 measurement_exists` otherwise). Needs the required agreements.
+* The scores of the following days, and the training loads built from them, are recomputed in the
+  same transaction, with the same result as cardiolab's full reprocessing.
+* `user_lock` (`app/services/db.py`): one change at a time to a user's health data.
+* CORS: the `Location` header is readable by the site.
+
+### Added — Import preview
+
+* **`POST /v1/imports/preview`**: says what a recording file holds (format, suggested type, date,
+  beats, duration, quality) without recording anything. Text and CSV files with RR intervals,
+  feature `import.polar`. The file is erased as soon as it is read.
+* **`IMPORT_MAX_SIZE_MB`** (default 10) and `app/uploads.py`: reading stops as soon as an upload
+  passes the limit (`413 file_too_large`). Recordings over 10,000 lines are refused before any
+  computation (`422 recording_too_long`).
+
+### Added — Sports profile
+
+* **`PUT /v1/me/profile`**: main measurement, load method and physical data, with plausible
+  ranges. The main measurement and the load method are locked once training sessions exist
+  (`409 recalculation_required`).
+* **`GET /v1/me`**: the profile gains `load_method`, `hr_max_used` (estimated from the age when no
+  HRmax is stored) and `hr_max_source`.
+* Routes that write health data need agreements (`403 consent_required`), see above.
+
+### Added — CORS
+
+* **`CORS_ALLOWED_ORIGINS`** (`app/cors.py`): web sites allowed to call the API from a browser,
+  empty by default (nothing changes). Error responses carry the CORS headers too, unexpected
+  500 included, and `Retry-After` is readable. `*` or a malformed origin stops the start.
+
+### Changed — cardiolab 0.14.0
+
+* **cardiolab ≥ 0.14.0** (was 0.6.0): deletion of one measurement, recognition of recording
+  files, spectrum and Poincaré data without matplotlib, bounded memory for long recordings, FIT
+  files read with `fitdecode` and their CRC checked.
+* The response to standing of the orthostatic tests is corrected: **reprocess the tests already
+  stored** (`reprocess_sessions`, protocol `orthostatic`).
+* Tests: account deletion is checked on every cardiolab user table, built from cardiolab's own
+  migrations; the unit tests no longer need a running database.
 
 ## [0.3.0] - 2026-12-16
 

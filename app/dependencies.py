@@ -11,6 +11,9 @@ account read from the database. Order of the chain::
                          503 auth_admin_unavailable)
     require_status()  → + allowed statuses            (403 account_<status>)
     require_admin     → + approved and role admin     (403 account_<status>, admin_only)
+    require_agreements → + approved and required agreements given
+                                                      (403 account_<status>,
+                                                       consent_required)
     require_feature() → + approved and feature on      (403 account_<status>,
                                                          feature_disabled)
 
@@ -44,7 +47,7 @@ from app.services.accounts import (
 )
 from app.services.audit import AuditRepository
 from app.services.beta_survey import BetaSurveyRepository
-from app.services.consents import ConsentRepository
+from app.services.consents import ConsentRepository, missing_agreement
 from app.services.db import erase_health_data, get_connection
 from app.services.features import FeatureRepository, is_enabled
 from app.services.first_login import (
@@ -310,6 +313,23 @@ def require_admin(account: Annotated[Account, Depends(get_account)]) -> Account:
     return account
 
 
+def check_feature(features: FeatureRepository, account: Account, key: str) -> None:
+    """Refuse an account for which ``key`` is off; an unknown key is off.
+
+    For a route whose feature depends on the request (the format of a file);
+    otherwise use :func:`require_feature`.
+
+    Raises:
+        HTTPException: 403 ``feature_disabled``.
+
+    """
+    feature, override = features.access(key, account.user_id)
+    if feature is None:
+        logger.warning("Unknown feature key %r: route closed", key)
+    if not is_enabled(feature, account, override):
+        raise forbidden("feature_disabled", "This feature is not available")
+
+
 def require_feature(key: str) -> Callable[..., Account]:
     """Build a dependency that only lets approved accounts with ``key`` on through.
 
@@ -329,13 +349,38 @@ def require_feature(key: str) -> Callable[..., Account]:
         account: Annotated[Account, Depends(approved)],
         features: Annotated[FeatureRepository, Depends(get_features)],
     ) -> Account:
-        feature, override = features.access(key, account.user_id)
-        if feature is None:
-            logger.warning("Unknown feature key %r: route closed", key)
-        if not is_enabled(feature, account, override):
-            raise forbidden("feature_disabled", "This feature is not available")
+        check_feature(features, account, key)
         return account
 
     # Lets tests find which routes depend on a feature
     dependency.feature_key = key  # type: ignore[attr-defined]
     return dependency
+
+
+def require_agreements(
+    account: Annotated[Account, Depends(require_status(AccountStatus.APPROVED))],
+    consents: Annotated[ConsentRepository, Depends(get_consents)],
+) -> Account:
+    """Let only approved accounts that gave every required agreement through.
+
+    To use on every route that writes health data. An agreement to an older
+    version of the document is enough.
+
+    Raises:
+        HTTPException: 403 ``account_<status>`` if the account is not
+            approved, 403 ``consent_required`` if an agreement is missing or
+            withdrawn; ``consent_type`` tells the front which one to ask for
+            (the first one, in ``ConsentType`` order).
+
+    """
+    missing = missing_agreement(consents.history(account.user_id))
+    if missing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "consent_required",
+                "message": "An agreement is needed first",
+                "consent_type": str(missing),
+            },
+        )
+    return account

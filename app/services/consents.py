@@ -144,6 +144,30 @@ def current_states(
     ]
 
 
+def has_agreed(history: Sequence[ConsentRecord], consent_type: ConsentType) -> bool:
+    """Tell whether the latest answer is an agreement, whatever its version.
+
+    ``history`` is newest first.
+    """
+    return next((r.granted for r in history if r.consent_type == consent_type), False)
+
+
+def missing_agreement(history: Sequence[ConsentRecord]) -> ConsentType | None:
+    """Return the first required agreement not given, in ``ConsentType`` order.
+
+    ``None`` when all of them are given, whatever their version. ``history``
+    is newest first.
+    """
+    return next(
+        (
+            t
+            for t in ConsentType
+            if t in REQUIRED_CONSENTS and not has_agreed(history, t)
+        ),
+        None,
+    )
+
+
 def decide(
     consent_type: ConsentType,
     *,

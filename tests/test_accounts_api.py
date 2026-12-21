@@ -13,14 +13,38 @@ from fastapi import Depends, FastAPI, status
 from fastapi.testclient import TestClient
 
 from app import dependencies
-from app.dependencies import get_accounts, get_beta_surveys, require_status
+from app.dependencies import (
+    get_accounts,
+    get_auth_admin,
+    get_beta_surveys,
+    get_mailer,
+    get_registration,
+    require_status,
+)
 from app.main import app
 from app.routers import auth as auth_router
 from app.services.accounts import Account, AccountStatus
-from tests.fakes import FakeAccountRepository, FakeBetaSurveyRepository, make_account
+from tests.fakes import (
+    FakeAccountRepository,
+    FakeAuthAdmin,
+    FakeBetaSurveyRepository,
+    FakeMailer,
+    FakeRegistrationRepository,
+    make_account,
+)
 from tests.tokens import auth_headers
 
-_PROFILE = {"primary_protocol": "resting"}
+_PROFILE = {
+    "primary_protocol": "resting",
+    "sex": None,
+    "birth_year": None,
+    "height_cm": None,
+    "hr_max": None,
+    "hr_rest": None,
+    "weight_kg": None,
+    "load_method": "hrv",
+    "hr_max_source": None,
+}
 
 
 def _headers(sub: str) -> dict[str, str]:
@@ -242,7 +266,12 @@ class TestRequireStatus:
     """require_status() on its own, with every status."""
 
     @pytest.fixture
-    def guarded_client(self, accounts: FakeAccountRepository) -> TestClient:
+    def guarded_client(
+        self,
+        accounts: FakeAccountRepository,
+        registration: FakeRegistrationRepository,
+        mailer: FakeMailer,
+    ) -> TestClient:
         """Build a small app whose only route accepts pending and approved accounts."""
         guarded = FastAPI()
 
@@ -256,7 +285,12 @@ class TestRequireStatus:
         ) -> dict:
             return {"status": account.status}
 
-        guarded.dependency_overrides[get_accounts] = lambda: accounts
+        guarded.dependency_overrides = {
+            get_accounts: lambda: accounts,
+            get_auth_admin: lambda: FakeAuthAdmin(),
+            get_registration: lambda: registration,
+            get_mailer: lambda: mailer,
+        }
         return TestClient(guarded)
 
     @pytest.mark.parametrize(

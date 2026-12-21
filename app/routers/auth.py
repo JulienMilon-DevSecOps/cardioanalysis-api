@@ -16,15 +16,17 @@ from app.dependencies import (
     valid_user_id,
 )
 from app.routers.erasure import erase
+from app.routers.profile import profile_response
 from app.schemas.auth import (
     AccountResponse,
     MeResponse,
     UpdateMeRequest,
-    UserProfileResponse,
 )
+from app.schemas.profile import UserProfileResponse
 from app.services.account_deletion import AuthAdmin
 from app.services.accounts import Account, AccountRepository, AccountStatus
 from app.services.db import get_repository
+from app.services.profile import load_profile
 
 router = APIRouter(tags=["auth"])
 
@@ -39,13 +41,13 @@ def _load_profile(user_id: str) -> UserProfileResponse | None:
     """Read the HRV profile through cardiolab; ``None`` if the user has none."""
     try:
         with get_repository() as repo:
-            profile_data = repo.load_user_profile(user_id)
+            profile = load_profile(repo, user_id)
     except psycopg2.OperationalError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Database unavailable",
         ) from exc
-    return UserProfileResponse(**profile_data) if profile_data else None
+    return profile_response(profile) if profile else None
 
 
 def _me_response(user: CurrentUser, account: Account) -> MeResponse:
