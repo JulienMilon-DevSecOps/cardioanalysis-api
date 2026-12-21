@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cardioanalysis-api"
-version = "0.3.0"
+version = "0.4.0"
 description = "REST API exposing cardiolab HRV analysis as an HTTP service"
 authors = [{name = "Julien MILON", email = "julienmilon.devsecops@gmail.com"}]
 readme = "README.md"
@@ -28,7 +28,7 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "cardiolab[garmin]>=0.13.0",
+    "cardiolab[garmin]>=0.14.0",
     "fastapi>=0.111.0",
     "uvicorn[standard]>=0.29.0",
     "python-multipart>=0.0.9",

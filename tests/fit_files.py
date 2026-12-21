@@ -4,7 +4,7 @@ A minimal encoder of the FIT protocol (Garmin's binary activity format):
 a file header, then definition and data messages, then a CRC. It writes the
 messages cardiolab reads: ``file_id``, ``record`` (time and heart rate),
 ``hrv`` (beat intervals) and ``session`` (sport). The files are read by the
-real ``fitparse``, as the user's would be.
+real FIT reader of cardiolab (``fitdecode``), as the user's would be.
 """
 
 import struct

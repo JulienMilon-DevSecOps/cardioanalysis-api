@@ -192,4 +192,4 @@ api_stop; stack_stop                         # 0 service encore démarré
 
 | Date | Version | Résultat |
 |---|---|---|
-| 2026-12-20 | 0.4.0 en cours | tout conforme |
+| 2026-12-21 | 0.4.0 | tout conforme |

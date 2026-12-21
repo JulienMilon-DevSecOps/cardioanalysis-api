@@ -38,8 +38,8 @@ SUPPORTED_FORMATS = frozenset({"rr_text", "rr_csv", FIT})
 TEXT_FEATURE = "import.polar"
 FIT_FEATURE = "import.garmin_fit"
 
-# Reading a FIT file takes about 5 s per MB: a measurement of 30 minutes is
-# under 100 KB. One FIT file is read at a time.
+# Reading a FIT file takes 4 to 6 s per MB (cardiolab 0.14.0, fitdecode): a
+# measurement of 30 minutes is under 100 KB. One FIT file is read at a time.
 FIT_MAX_MB = 1
 FIT_MAX_BYTES = FIT_MAX_MB * 1024 * 1024
 _fit_slot = threading.Lock()
