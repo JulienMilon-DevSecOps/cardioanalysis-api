@@ -154,7 +154,8 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 
 ## Hors périmètre
 
-- Fichiers HRV4Training : prévus dans la version 0.4.0.
+- Fichiers HRV4Training : en attente. Les exports décrits ne contiennent que des indicateurs, sans intervalles RR (issue #5).
+- Import de plusieurs jours en une fois : à étudier à partir d'un export qui contient les intervalles RR.
 - Enregistrement des séances Garmin : version 0.6.0.
 - Date locale d'une activité `.fit` : le fichier donne l'heure universelle, le sportif corrige la date si besoin.
 - Test orthostatique en deux fichiers, un par position.

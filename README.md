@@ -347,7 +347,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **RR intervals.** A watch writes them only with HRV logging on and a chest strap. Without them, an activity that is not a workout answers `422 no_rr_intervals`: the front explains the setting.
 - **Workouts.** An activity with a sport (running, cycling…) is described by the preview (`suggested_type` `workout`; `n_beats` 0 and `quality` `null` without RR), and refused by the import: `422 workout_not_supported`. Workouts come in 0.6.0. An activity without a precise sport (`training`, breathing, other) is judged on its beats.
 - **Date.** The start of the activity, in UTC: the user confirms it.
-- **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitparse`, through `cardiolab[garmin]`) takes about 5 s per MB, and a 30-minute measurement is under 100 KB. One FIT file is read at a time. A damaged file answers `422 unreadable_file`, never `500`.
+- **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitdecode`, through `cardiolab[garmin]`) takes 4 to 6 s per MB, and a 30-minute measurement is under 100 KB. One FIT file is read at a time. A damaged file answers `422 unreadable_file`, never `500`.
 
 **Import**
 
@@ -508,12 +508,14 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Feature switched off for this account | 403 | `feature_disabled` |
 | Writing health data without one of the required agreements | 403 | `consent_required` (+ `consent_type`) |
 | Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found`, `not_found` (waiting list) |
+| Measurement that does not exist, or of another user; measurement without stored RR intervals (chart series) | 404 | `measurement_not_found`, `raw_data_missing` |
 | Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
-| Uploaded file over `IMPORT_MAX_SIZE_MB` | 413 | `file_too_large` (+ `max_size_mb`) |
+| Uploaded file over `IMPORT_MAX_SIZE_MB`, or FIT file over 1 MB | 413 | `file_too_large` (+ `max_size_mb`) |
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
 | Importing with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
-| File of an unknown or unsupported format; empty or damaged; without RR intervals; too long | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long` |
+| File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; FIT activity with a sport | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
+| Measurements: `from` after `to`; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `phase_not_available` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |
@@ -696,6 +698,22 @@ uv run python -c "from app.services.db import get_repository
 with get_repository() as repo: print(repo.run_migrations() or 'up to date')"
 ```
 
+When a cardiolab release changes how a protocol is computed, its CHANGELOG says so: recompute the stored sessions from their RR intervals, API stopped, for every account. Use `dry_run=True` first to see the count without writing; the command prints counts only, no user id:
+
+```bash
+uv run python - <<'EOF'
+from contextlib import closing
+from cardiolab.database import reprocess_sessions
+from app.services.accounts import AccountRepository
+from app.services.db import get_connection, get_repository
+with closing(get_connection()) as conn:
+    users = [a.user_id for a in AccountRepository(conn).list_accounts()]
+with get_repository() as repo:
+    reports = [reprocess_sessions(repo, u, protocol="orthostatic", dry_run=False) for u in users]
+print(f"{len(users)} accounts, {sum(len(r.sessions) for r in reports)} sessions reprocessed")
+EOF
+```
+
 
 ## Tests
 
@@ -769,7 +787,7 @@ The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embe
 | v0.1.0  | ✅ Project scaffold, `/health`, GitLab CI |
 | v0.2.0  | ✅ Authentication (JWT verification, `/me`), Docker image, Python 3.13 and uv |
 | v0.3.0  | ✅ **Accounts and beta**: `/v1` prefix and API migrations, move to Keycloak, accounts and statuses, administration and audit, account deletion, consents, feature flags, beta survey, e-mails, registration periods, waiting list |
-| v0.4.0  | **Profile and import**: `PUT /me/profile`, two-step file import (preview, then commit) using the cardiolab parsers and analyses, `/measurements`, raw file storage |
+| v0.4.0  | ✅ **Profile and import**: sports profile, two-step import (preview, then import) of resting measurements and orthostatic tests from RR text, CSV and Garmin FIT files, `/measurements` (list, detail, deletion, chart series), CORS, logs without client address |
 | v0.5.0  | **Fitness**: readiness (today and history), baseline, monitoring, CSV export |
 | v0.6.0  | **Training**: workouts, training load (ATL/CTL/TSB), calendar, sports reference |
 | v0.7.0  | **GDPR and beta**: personal data export, purge after 30 days, versioned legal texts and consent renewal, beta statistics — **beta opening** |

@@ -61,6 +61,11 @@ image.
    ```
 
 4. Les appliquer avec la commande du [README](../../README.md#database-and-migrations).
+5. Si le CHANGELOG de cardiolab demande un recalcul (un protocole calculé autrement, comme le
+   test orthostatique en 0.13.0), recalculer les séances enregistrées, API arrêtée, avec la
+   commande du README : d'abord `dry_run=True`, en local, puis sur l'environnement concerné.
+6. Rejouer les pages de [tests manuels](../tests-manuels/00_preparation.md) touchées par le
+   changement, et noter le passage en bas de chaque page.
 
 `tests/test_health_data_integration.py` vérifie que supprimer un compte vide toutes les tables
 utilisateur de la nouvelle version.

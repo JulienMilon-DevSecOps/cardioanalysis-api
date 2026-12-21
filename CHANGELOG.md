@@ -5,10 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-21
 
-**Upgrading from 0.3.0**: apply the API migration `A009` (`python -m app.migrate`) and the cardiolab migrations (`V008` to `V010`); the command is in
-the README, "Database and migrations".
+**Upgrading from 0.3.0**: apply the API migration `A009` (`python -m app.migrate`) and the
+cardiolab migrations (`V008` to `V010`), then reprocess the stored orthostatic tests
+(`reprocess_sessions`, protocol `orthostatic`, see "Changed — cardiolab 0.14.0"). The commands
+are in the README, "Database and migrations".
 
 ### Changed — Required agreements
 
@@ -50,7 +52,8 @@ the README, "Database and migrations".
 ### Added — Garmin FIT files
 
 * The preview and the import read **FIT activities** (`garmin_fit`) holding RR intervals, at rest
-  or for an orthostatic test. Dependency `cardiolab[garmin]` (`fitparse`), installed in the image.
+  or for an orthostatic test. Dependency `cardiolab[garmin]` 0.14.0 (`fitdecode`, which
+  replaces `fitparse`), installed in the image.
 * An activity with a sport is a workout: described by the preview, refused by the import
   (`422 workout_not_supported`). Without RR intervals: `422 no_rr_intervals`.
 * FIT files: 1 MB at most, read one at a time; a damaged file answers `422 unreadable_file`.
@@ -123,10 +126,11 @@ the README, "Database and migrations".
   empty by default (nothing changes). Error responses carry the CORS headers too, unexpected
   500 included, and `Retry-After` is readable. `*` or a malformed origin stops the start.
 
-### Changed — cardiolab 0.13.0
+### Changed — cardiolab 0.14.0
 
-* **cardiolab ≥ 0.13.0** (was 0.6.0): deletion of one measurement, recognition of recording
-  files, spectrum and Poincaré data without matplotlib, bounded memory for long recordings.
+* **cardiolab ≥ 0.14.0** (was 0.6.0): deletion of one measurement, recognition of recording
+  files, spectrum and Poincaré data without matplotlib, bounded memory for long recordings, FIT
+  files read with `fitdecode` and their CRC checked.
 * The response to standing of the orthostatic tests is corrected: **reprocess the tests already
   stored** (`reprocess_sessions`, protocol `orthostatic`).
 * Tests: account deletion is checked on every cardiolab user table, built from cardiolab's own
