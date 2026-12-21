@@ -23,6 +23,7 @@ from app.schemas.features import (
     FeatureStateRequest,
     MyFeaturesResponse,
 )
+from app.schemas.text import PlainCheck
 from app.services.accounts import Account, AccountNotFoundError, AccountStatus
 from app.services.features import (
     Feature,
@@ -39,7 +40,7 @@ admin_router = APIRouter(prefix="/admin/features", tags=["admin"])
 
 Features = Annotated[FeatureRepository, Depends(get_features)]
 Admin = Annotated[Account, Depends(require_admin)]
-FeatureKey = Annotated[str, Path(max_length=50)]
+FeatureKey = Annotated[str, Path(max_length=50), PlainCheck]
 
 
 def _error(status_code: int, code: str, message: str) -> HTTPException:

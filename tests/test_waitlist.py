@@ -84,6 +84,14 @@ class TestNormalizeEmail:
 
     @pytest.mark.parametrize(
         "value",
+        ["a.b+beta@mail.example.fr", "a_b-c@sub.my-domain.co", "élise@exemple.fr"],
+    )
+    def test_accepts_ordinary_addresses(self, value: str) -> None:
+        """Dots, plus, dashes, accents: kept as typed, in lower case."""
+        assert normalize_email(value) == value.lower()
+
+    @pytest.mark.parametrize(
+        "value",
         [
             "",
             "alice",
@@ -96,6 +104,14 @@ class TestNormalizeEmail:
             "alice\x00@example.com",
             "a" * 65 + "@example.com",
             "alice@" + "b" * 250 + ".com",
+            "<alice@example.com>",
+            "Alice <alice@example.com>",
+            "alice@example.com, eve@example.com",
+            '"alice"@example.com',
+            "alice@[127.0.0.1]",
+            "alice@-example.com",
+            "alice@exa_mple.com",
+            "alice@example.c0m",
         ],
     )
     def test_refuses_what_is_not_an_address(self, value: str) -> None:

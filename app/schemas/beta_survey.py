@@ -6,13 +6,13 @@ carries them as an object.
 """
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel
 
-Version = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)
-]
+from app.schemas.text import plain_text
+
+Version = plain_text(20)
 
 
 class BetaSurveyRecord(BaseModel):

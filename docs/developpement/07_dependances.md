@@ -1,8 +1,9 @@
 # 07 — Dépendances
 
 [uv](https://docs.astral.sh/uv/) gère Python, l'environnement et les paquets. Sa version est
-fixée à trois endroits : le poste, `UV_VERSION` dans `.gitlab-ci.yml` et le `Dockerfile`. Les
-changer **en même temps**.
+fixée à trois endroits : le poste, `UV_VERSION` dans `.gitlab-ci.yml` et `ARG UV_VERSION` dans
+`build/Dockerfile`. Les changer **en même temps** : `tests/test_build.py` échoue si les deux
+derniers diffèrent.
 
 | Fichier | Rôle | Versionné |
 |---|---|---|

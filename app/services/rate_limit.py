@@ -1,9 +1,10 @@
 """Rate limiting of the public routes (``/v1/public/*``), per client address.
 
 A sliding window kept in memory: enough for one API process, nothing to
-install. Behind a reverse proxy, the server must be told to trust its
-forwarded address (uvicorn ``--proxy-headers``), otherwise every visitor
-shares the proxy's address and its limit.
+install. Behind a reverse proxy, uvicorn (``--proxy-headers``) must trust the
+proxy's address, and only it (``FORWARDED_ALLOW_IPS``, see the README):
+without it, every visitor shares the proxy's address and its limit; trusting
+more, a client chooses its address and escapes the limit.
 
 Addresses are only kept for the length of the window and never logged.
 """

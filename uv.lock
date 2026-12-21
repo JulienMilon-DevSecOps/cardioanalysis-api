@@ -68,7 +68,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cardiolab", extras = ["garmin"], specifier = ">=0.14.0" },
+    { name = "cardiolab", extras = ["garmin"], specifier = ">=0.15.0" },
     { name = "fastapi", specifier = ">=0.111.0" },
     { name = "fitparse", marker = "extra == 'garmin'", specifier = ">=1.2" },
     { name = "psycopg2-binary", specifier = ">=2.9.0" },
@@ -90,16 +90,17 @@ dev = [
 
 [[package]]
 name = "cardiolab"
-version = "0.14.0"
+version = "0.15.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "defusedxml" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5d/13/2f23e5653c59bdf31ddcf6c0f1ab45ad7f9e2b6ddc57035fb00657563d6e/cardiolab-0.14.0.tar.gz", hash = "sha256:01bbe68a3e6f9363877f3cdfdaa766bb9b2cd2f2c5f25c493937fb66bc01031e", size = 1245533, upload-time = "2026-12-21T11:59:25.733Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8e/20/9a3dfa2c6b282f95d4743a722fc7eba502583411fb4217e4f1d37d98965d/cardiolab-0.15.0.tar.gz", hash = "sha256:b0f1072474573d98a6c8c28ef2ec7cf096708d41359ca8c0403749e5d1fd8bdc", size = 1248580, upload-time = "2026-12-21T17:08:27.471Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/77/27/1e828a542997a30c51b1002d2dc588a1f00d6aad571057b62fe3635b5665/cardiolab-0.14.0-py3-none-any.whl", hash = "sha256:de22b38881d59ae0d0f53c1a1653731ffe78346825371d6e34a2885490a301b5", size = 526503, upload-time = "2026-12-21T11:59:24.123Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/10/c5589f25c02ae8be0423374006b304443c59d289be2818c87729453e19d0/cardiolab-0.15.0-py3-none-any.whl", hash = "sha256:57acb9d8025bb8a8074eefacc3f2c1ac60afa8ad8b1bef8b99cc2e15368e72a9", size = 527601, upload-time = "2026-12-21T17:08:26.062Z" },
 ]
 
 [package.optional-dependencies]
@@ -445,6 +446,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/a9/95/a3dbbb5028f35eafb79008e7522a75244477d2838f38cbb722248dabc2a8/cycler-0.12.1.tar.gz", hash = "sha256:88bb128f02ba341da8ef447245a9e138fae777f6a23943da4540077d3601eb1c", size = 7615, upload-time = "2023-10-07T05:32:18.335Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e7/05/c19819d5e3d95294a6f5947fb9b9629efb316b96de511b418c53d245aae6/cycler-0.12.1-py3-none-any.whl", hash = "sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30", size = 8321, upload-time = "2023-10-07T05:32:16.783Z" },
+]
+
+[[package]]
+name = "defusedxml"
+version = "0.7.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0f/d5/c66da9b79e5bdb124974bfe172b4daf3c984ebd9c2a06e2b8a4dc7331c72/defusedxml-0.7.1.tar.gz", hash = "sha256:1bb3032db185915b62d7c6209c5a8792be6a32ab2fedacc84e01b52c51aa3e69", size = 75520, upload-time = "2021-03-08T10:59:26.269Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl", hash = "sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61", size = 25604, upload-time = "2021-03-08T10:59:24.45Z" },
 ]
 
 [[package]]

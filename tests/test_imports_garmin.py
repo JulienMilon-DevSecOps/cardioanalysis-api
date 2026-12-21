@@ -7,6 +7,8 @@ by the real ``fitdecode``: no real recording.
 import random
 
 import pytest
+from cardiolab.sensors_tools import RecordingTooLongError
+from cardiolab.sensors_tools import inspect as cardiolab_inspect
 from fastapi.testclient import TestClient
 
 from app.services import imports
@@ -237,23 +239,137 @@ class TestDamagedFiles:
         assert response.json()["detail"]["max_size_mb"] == 1
 
 
-def test_one_fit_file_at_a_time(
-    client: TestClient, user_id: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FIT files are read under their own lock; the other files are not."""
-    taken: list[bool] = []
+class TestFitReader:
+    """One FIT file read at a time, with a bounded wait (S2)."""
 
-    class Slot:
-        def __enter__(self) -> None:
-            taken.append(True)
+    def test_one_fit_file_at_a_time(
+        self, client: TestClient, user_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """FIT files are read under their own lock; the other files are not."""
+        taken: list[float] = []
 
-        def __exit__(self, *_exc: object) -> None:
-            return None
+        class Slot:
+            def acquire(self, timeout: float) -> bool:
+                taken.append(timeout)
+                return True
 
-    monkeypatch.setattr(imports, "_fit_slot", Slot())
-    text = "\n".join(str(round(v)) for v in _RESTING).encode()
+            def release(self) -> None:
+                return None
 
-    _preview(client, user_id, text)
-    assert taken == []
-    _preview(client, user_id, fit_file(_RESTING))
-    assert taken == [True]
+        monkeypatch.setattr(imports, "_fit_slot", Slot())
+        text = "\n".join(str(round(v)) for v in _RESTING).encode()
+
+        _preview(client, user_id, text)
+        assert taken == []
+        _preview(client, user_id, fit_file(_RESTING))
+        assert taken == [imports.FIT_WAIT_SEC]
+
+    @pytest.mark.parametrize("call", [_preview, _import])
+    def test_busy(
+        self,
+        client: TestClient,
+        user_id: str,
+        repo: FakeHRVRepository,
+        monkeypatch: pytest.MonkeyPatch,
+        call,
+    ) -> None:
+        """Reader busy past the wait: 503 ``import_busy``, text files still read."""
+        monkeypatch.setattr(imports, "FIT_WAIT_SEC", 0.01)
+        text = "\n".join(str(round(v)) for v in _RESTING).encode()
+        assert imports._fit_slot.acquire(timeout=1)
+        try:
+            response = call(client, user_id, fit_file(_RESTING))
+            other = _preview(client, user_id, text)
+        finally:
+            imports._fit_slot.release()
+
+        assert response.status_code == 503
+        assert _code(response) == "import_busy"
+        assert response.headers["Retry-After"] == "0.01"
+        assert repo.raw == {}
+        assert other.status_code == 200
+
+    def test_released_after_an_error(
+        self, client: TestClient, user_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A file the reader fails on leaves the reader free."""
+
+        def broken(*_args: object) -> None:
+            raise RuntimeError("reader failure")
+
+        monkeypatch.setattr(imports, "inspect_recording", broken)
+
+        assert _preview(client, user_id, fit_file(_RESTING)).status_code == 422
+        assert imports._fit_slot.acquire(timeout=0)
+        imports._fit_slot.release()
+
+
+class TestTooManyBeats:
+    """At most ``MAX_FILE_BEATS``, whatever the size of the file (S2)."""
+
+    _LONG = _beats(3, imports.MAX_FILE_BEATS + 1, 850, 950)
+
+    @pytest.mark.parametrize("call", [_preview, _import])
+    def test_refused_before_the_quality(
+        self,
+        client: TestClient,
+        user_id: str,
+        repo: FakeHRVRepository,
+        monkeypatch: pytest.MonkeyPatch,
+        call,
+    ) -> None:
+        """422 ``recording_too_long``; the quality is never computed."""
+
+        def never(*_args: object) -> None:
+            raise AssertionError("the quality was computed")
+
+        monkeypatch.setattr(imports, "_corrected_quality", never)
+
+        response = call(client, user_id, fit_file(self._LONG))
+
+        assert response.status_code == 422
+        assert _code(response) == "recording_too_long"
+        assert repo.raw == {}
+
+    def test_refused_before_any_analysis(
+        self,
+        client: TestClient,
+        user_id: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The file is refused once read: no type is suggested."""
+
+        def never(*_args: object) -> None:
+            raise AssertionError("the type was suggested")
+
+        monkeypatch.setattr(cardiolab_inspect, "suggest_type", never)
+
+        response = _preview(client, user_id, fit_file(self._LONG))
+
+        assert response.status_code == 422
+        assert _code(response) == "recording_too_long"
+
+    def test_limit_given_to_cardiolab(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """``MAX_FILE_BEATS`` reaches cardiolab; its refusal keeps the API's code."""
+        seen: dict[str, object] = {}
+
+        def too_long(path: str, max_beats: int | None = None) -> None:
+            seen["max_beats"] = max_beats
+            raise RecordingTooLongError("too many beats")
+
+        monkeypatch.setattr(imports, "inspect_recording", too_long)
+
+        with pytest.raises(imports.RecordingRefusedError) as caught:
+            imports._inspect("unused", fit=True)
+
+        assert seen["max_beats"] == imports.MAX_FILE_BEATS
+        assert caught.value.code == "recording_too_long"
+
+    def test_limit_included(self, client: TestClient, user_id: str) -> None:
+        """Exactly ``MAX_FILE_BEATS`` beats: described."""
+        content = fit_file(self._LONG[:-1])
+
+        response = _preview(client, user_id, content)
+
+        assert response.status_code == 200
+        assert response.json()["n_beats"] == imports.MAX_FILE_BEATS

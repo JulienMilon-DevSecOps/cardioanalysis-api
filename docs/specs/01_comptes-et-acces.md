@@ -41,7 +41,7 @@ en attente ──accepter──► approuvé ──suspendre──► suspendu
 | **CPT-01** | Un jeton Keycloak valide est obligatoire, sauf pour l'état de l'API et les routes publiques. | auto, manuel |
 | **CPT-02** | Le statut et le rôle sont lus à chaque demande : un changement s'applique tout de suite. | auto, manuel |
 | **CPT-03** | Chaque statut donne les droits du tableau ci-dessus, et aucun autre. | auto, manuel |
-| **CPT-04** | Une personne approuvée peut changer son nom affiché, de 1 à 50 caractères. L'adresse et le mot de passe se changent dans Keycloak. | auto, manuel |
+| **CPT-04** | Une personne approuvée peut changer son nom affiché, de 1 à 50 caractères visibles : les caractères de contrôle, invisibles ou d'inversion du sens d'écriture sont refusés. L'adresse et le mot de passe se changent dans Keycloak. | auto, manuel |
 | **CPT-05** | Les écrans de bienvenue sont marqués comme vus une fois, pour tous les appareils. | auto |
 
 ### Création du compte

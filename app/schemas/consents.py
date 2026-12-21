@@ -1,15 +1,15 @@
 """Consent endpoints request and response schemas."""
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel
+
+from app.schemas.text import plain_text
 
 ConsentTypeValue = Literal["age_18", "terms", "health_data", "contact", "newsletter"]
 
-Version = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)
-]
+Version = plain_text(20)
 
 
 class ConsentStateResponse(BaseModel):

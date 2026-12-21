@@ -46,7 +46,7 @@ peut changer ou effacer ses réponses.
 |---|---|---|
 | **FCT-09** | Toutes les questions sont facultatives. Aucune ne porte sur la santé. | auto |
 | **FCT-10** | Seules les réponses prévues sont acceptées, pour la version en vigueur du questionnaire. | auto, manuel |
-| **FCT-11** | Deux attentes au plus. « Aucun capteur » ne se combine pas avec un capteur. Les textes libres font 50 caractères au plus et accompagnent seulement la réponse qui les demande. | auto, manuel |
+| **FCT-11** | Deux attentes au plus. « Aucun capteur » ne se combine pas avec un capteur. Les textes libres font 50 caractères visibles au plus et accompagnent seulement la réponse qui les demande. | auto, manuel |
 | **FCT-12** | Il y a un seul jeu de réponses par personne. Répondre à nouveau le remplace en entier et garde la date de la première réponse. | auto, manuel |
 | **FCT-13** | La personne peut effacer ses réponses. Répéter l'effacement est sans effet. | auto, manuel |
 | **FCT-14** | Les réponses sont visibles par la personne et par les administrateurs. | auto, manuel |

@@ -38,8 +38,8 @@ include:
       scan_blocking_severity: "CRITICAL"     # CVE de l'image qui bloquent la publication (job trivy-scan)
       scan_allow_failure: false              # scan de l'image — ACTIF, bloquant
 
-      # ── Image Docker : Dockerfile à la racine ──────────────────────────────
-      dockerfile_path: "Dockerfile"
+      # ── Image Docker : Dockerfile dans build/, contexte à la racine ─────────
+      dockerfile_path: "build/Dockerfile"
       docker_context: "."
       docker_build_check: false              # build sans push à chaque commit de branche — INACTIF
 

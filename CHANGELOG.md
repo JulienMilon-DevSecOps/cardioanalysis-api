@@ -15,6 +15,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * The format stays the standard one (`type`, `loc`, `msg`): a client reading `loc` needs no
   change.
 
+### Security — Cost of reading a file (#48)
+
+* A file of more than 10,000 beats is refused in every format (`422 recording_too_long`),
+  FIT files included, before the quality is computed. Text files already had this limit in
+  lines.
+* A request waits 10 s at most for the FIT reader, then answers `503 import_busy` with
+  `Retry-After`, instead of holding a worker for as long as the other files take.
+
+### Security — Trust given to the reverse proxy (#51)
+
+* `FORWARDED_ALLOW_IPS` is documented (README, `.env.example`): only the proxy's address,
+  never `*`, or a client could choose its address and escape the limit of the public routes.
+  A test checks how uvicorn reads `X-Forwarded-For`.
+
+### Security — Request limits and headers (#52)
+
+* A request body over 64 KB is refused with `413 request_too_large` (`max_size_kb`), also
+  when sent in chunks; the import routes keep their own limits. Before, a JSON body of
+  50 MB was read whole.
+* Every response carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: no-referrer`. The image no longer answers `server: uvicorn`, and the
+  `X-Process-Time` header, which gave the exact processing time of each request, is gone.
+* The contact of the OpenAPI document and the author of the package give
+  `contact@cardioanalysis.fr`.
+
+### Security — No pip in the image (#53)
+
+* The image no longer holds pip, nor the copy kept by `ensurepip`: they are not needed to run
+  the API, and brought vulnerable packages (msgpack, setuptools, urllib3). uv is copied from
+  its official image, at the version of the CI, instead of being installed with pip.
+* The `Dockerfile` moves to `build/Dockerfile`; the build context stays the root of the
+  project (`docker build -f build/Dockerfile .`).
+
+### Changed — Beats counted while reading (#51)
+
+* cardiolab 0.15.0: a FIT file of more than 10,000 beats is refused once read, before any
+  analysis (type, phases, quality), and frees the FIT reader sooner. Same answer
+  (`422 recording_too_long`).
+
+### Security — Text typed by a person (#50)
+
+* The display name, the free answers of the beta survey, the document versions and the
+  admin filters (`q`, `action`, feature key) refuse control, invisible and direction
+  characters (`422`): a NUL answered an error `500`, and a direction mark could disguise a
+  name shown to administrators or in an e-mail. Accents, other scripts and emojis stay.
+* The waiting list accepts a plain address only: no name, angle brackets, quotes, second
+  address or address in brackets (`422`).
+
+### Fixed — Damaged files in the preview (#49)
+
+* cardiolab 0.14.1 (`cardiolab[garmin]>=0.14.1`): values above 10,000 ms are dropped when a
+  file is read, as zero and negative ones already were. A file holding only such values
+  answers `422 no_rr_intervals` (it answered `unreadable_file`).
+* A correction of the artefacts that cardiolab cannot compute answers
+  `422 unusable_signal` in the preview, as the import does, instead of an error `500`.
+* No reprocessing needed.
+
 ## [0.4.0] - 2026-12-21
 
 **Upgrading from 0.3.0**: apply the API migration `A009` (`python -m app.migrate`) and the

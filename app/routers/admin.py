@@ -42,6 +42,7 @@ from app.schemas.admin import (
     BulkActionResponse,
     BulkActionResult,
 )
+from app.schemas.text import PlainCheck
 from app.services import notifications
 from app.services.accounts import (
     Account,
@@ -113,7 +114,7 @@ def list_accounts(
     admin: Admin,
     accounts: Accounts,
     account_status: Annotated[AccountStatusValue | None, Query(alias="status")] = None,
-    q: Annotated[str | None, Query(max_length=100)] = None,
+    q: Annotated[str | None, Query(max_length=100), PlainCheck] = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> AdminAccountPage:
@@ -396,7 +397,7 @@ def bulk_action(
 def list_audit(
     admin: Admin,
     journal: Annotated[AuditRepository, Depends(get_audit_log)],
-    action: Annotated[str | None, Query(max_length=50)] = None,
+    action: Annotated[str | None, Query(max_length=50), PlainCheck] = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> AuditPage:

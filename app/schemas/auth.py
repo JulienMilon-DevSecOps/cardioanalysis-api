@@ -1,14 +1,13 @@
 """Auth endpoints request and response schemas."""
 
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel
 
 from app.schemas.profile import UserProfileResponse
+from app.schemas.text import plain_text
 
-DisplayName = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)
-]
+DisplayName = plain_text(50)
 
 
 class AccountResponse(BaseModel):

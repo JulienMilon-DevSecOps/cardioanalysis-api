@@ -135,7 +135,7 @@ cardioanalysis-api/
 │   ├── migrate.py            # Command line: python -m app.migrate
 │   └── accounts.py           # Command line: python -m app.accounts (first administrator)
 ├── tests/                    # Unit, integration and end-to-end tests (see Tests)
-├── Dockerfile                # Production image (multi-stage, non-root)
+├── build/Dockerfile          # Production image (multi-stage, non-root, no pip)
 ├── .gitlab-ci.yml            # Centralised pipeline (component python-fastapi)
 ├── pyproject.toml, uv.lock   # Dependencies; ruff, pytest and coverage settings
 ├── .env.example              # Configuration template (fictitious values)
@@ -252,7 +252,8 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
 | `CORS_ALLOWED_ORIGINS` | Web sites allowed to call the API from a browser: comma-separated origins, without a trailing slash (`http://localhost:5173` for a local Vite site). Empty → none. `*` or a malformed origin stops the start. Cookies are never accepted | `https://app.example.com` |
 | `IMPORT_MAX_SIZE_MB` | Maximum size of an uploaded file, in MB; over it → `413 file_too_large` | `10` |
-| `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, run uvicorn with `--proxy-headers` | `30` |
+| `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, see `FORWARDED_ALLOW_IPS` | `30` |
+| `FORWARDED_ALLOW_IPS` | Read by uvicorn, which the image starts with `--proxy-headers`: addresses of the reverse proxies whose `X-Forwarded-For` is trusted, comma-separated. Give the proxy's address only, never `*` (see [Behind a reverse proxy](#behind-a-reverse-proxy)) | `127.0.0.1,::1` |
 | `WAITLIST_RETENTION_DAYS` | Days after which a waiting-list address never notified is deleted | `365` |
 | `WAITLIST_MAX_ENTRIES` | Maximum size of the waiting list; past it, new addresses are not added (same answer) | `10000` |
 | `ENV_FILE` | Env file to load instead of `.env` | `.env` |
@@ -285,7 +286,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 |--------|----------|----------------|-------------|
 | GET    | `/health` | — (public) | Health check and version |
 | GET    | `/v1/me` | any | The user (`id`, `email`), their account (`status`, `role`, `display_name`, `onboarding_completed`) and [sports profile](#sports-profile). Rejected and suspended accounts get only their status (`profile: null`) |
-| PATCH  | `/v1/me` | approved | Change the display name: `{"display_name": "..."}`, 1–50 characters. E-mail and password are changed in Keycloak |
+| PATCH  | `/v1/me` | approved | Change the display name: `{"display_name": "..."}`, 1–50 printable characters (no control, invisible or direction character: `422`). E-mail and password are changed in Keycloak |
 | PUT    | `/v1/me/profile` | approved, required agreements given | Create or replace the [sports profile](#sports-profile) → the profile, as in `GET /v1/me` |
 | POST   | `/v1/me/onboarding/complete` | approved | Record that the user has seen the welcome screens (applies to all devices) → `204` |
 | DELETE | `/v1/me` | any (a valid token is enough) | Delete the account, all its data and the login → `204` (see [Account deletion](#account-deletion)) |
@@ -340,14 +341,14 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Date.** `null` when the file does not say it, never today's date: the front asks the user.
 - **Quality.** Computed once the artefacts are corrected. `artifact_pct` is the share of corrected beats.
 - **Nothing is kept.** The file is erased as soon as it is read, even after an error; its name is neither logged nor returned. The front sends it again to import it.
-- **Limits.** `IMPORT_MAX_SIZE_MB`, and 10,000 lines (about 2.5 h at rest) because the analysis time grows with the number of beats. The front should check the size first: when the API refuses a large file before its end, a browser may report a network error instead of the `413`.
+- **Limits.** `IMPORT_MAX_SIZE_MB`, and 10,000 lines or beats in any format (about 2.5 h at rest, `422 recording_too_long`) because the analysis time grows with the number of beats. The front should check the size first: when the API refuses a large file before its end, a browser may report a network error instead of the `413`.
 
 **FIT files** (Garmin)
 
 - **RR intervals.** A watch writes them only with HRV logging on and a chest strap. Without them, an activity that is not a workout answers `422 no_rr_intervals`: the front explains the setting.
 - **Workouts.** An activity with a sport (running, cycling…) is described by the preview (`suggested_type` `workout`; `n_beats` 0 and `quality` `null` without RR), and refused by the import: `422 workout_not_supported`. Workouts come in 0.6.0. An activity without a precise sport (`training`, breathing, other) is judged on its beats.
 - **Date.** The start of the activity, in UTC: the user confirms it.
-- **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitdecode`, through `cardiolab[garmin]`) takes 4 to 6 s per MB, and a 30-minute measurement is under 100 KB. One FIT file is read at a time. A damaged file answers `422 unreadable_file`, never `500`.
+- **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitdecode`, through `cardiolab[garmin]`) takes 4 to 6 s per MB, and a 30-minute measurement is under 100 KB. The 10,000 beats are counted once the file is read, before the quality. One FIT file is read at a time: a request waits 10 s at most, then answers `503 import_busy` with `Retry-After` (the front tries again). A damaged file answers `422 unreadable_file`, never `500`.
 
 **Import**
 
@@ -491,7 +492,7 @@ No token. Rate limited per client address (`PUBLIC_RATE_LIMIT_PER_MINUTE`, `429 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET    | `/v1/public/registration` | `{"open": true, "reason": null, "closes_at": "…" \| null}`, or `{"open": false, "reason": "closed" \| "full", "closes_at": null}`. The number of places is never given |
-| POST   | `/v1/public/waitlist` | `{"email": "…", "consent": true}` while registration is closed or full → `202 {"status": "accepted"}`, the same for a new or a known address. Open → `409 registration_open` |
+| POST   | `/v1/public/waitlist` | `{"email": "…", "consent": true}` (a plain address: no name, brackets, quotes or second address → `422`) while registration is closed or full → `202 {"status": "accepted"}`, the same for a new or a known address. Open → `409 registration_open` |
 
 ### Errors
 
@@ -512,6 +513,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
 | Uploaded file over `IMPORT_MAX_SIZE_MB`, or FIT file over 1 MB | 413 | `file_too_large` (+ `max_size_mb`) |
+| Request body over 64 KB, outside `/v1/imports` | 413 | `request_too_large` (+ `max_size_kb`) |
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
 | Importing with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
 | File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; FIT activity with a sport | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
@@ -532,9 +534,12 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Consent document versions not configured | 503 | `consent_versions_unavailable` |
 | Survey version not configured, or unknown to the API | 503 | `survey_unavailable` |
 | No SMTP settings when notifying the waiting list | 503 | `mailer_unavailable` |
+| Another FIT file being read for more than 10 s (`Retry-After`) | 503 | `import_busy` |
 | Database unreachable | 503 | — |
 
 **Standard validation format.** An invalid body or parameter answers `422` with `{"detail": [{"type", "loc", "msg", "ctx"}]}`, one item per error: `loc` is the place of the field (`["body", "weight_kg"]`), `ctx` gives the limits of the schema only (`{"le": 300}`, `{"max_length": 50}`) and is left out without them. The value sent is never repeated, as it may be health data, and nothing is logged (`app/validation.py`). `NaN` and `Infinity` are refused like any invalid value.
+
+**Limits and headers.** A request body is read up to 64 KB, outside `/v1/imports` which has its own limits; over it, `413 request_too_large`, also for a body sent in chunks (`app/http_guard.py`). Every response, errors included, carries `Cache-Control: no-store` (no copy of health data in a browser or proxy cache), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The image starts uvicorn with `--no-server-header`.
 
 ### Account deletion
 
@@ -632,13 +637,13 @@ Questions of version `2026-12`:
 | Field | Question | Codes |
 |---|---|---|
 | `source` | How did you hear of cardioanalysis? (one choice) | `linkedin`, `strava`, `club_or_coach`, `word_of_mouth`, `other_social_network`, `other` |
-| `source_other` | Free text, only with `other` | 1–50 characters |
+| `source_other` | Free text, only with `other` | 1–50 printable characters |
 | `sports` | Sports practised (several choices) | `running`, `trail`, `cycling`, `swimming`, `triathlon`, `strength`, `team_sports`, `cross_country_skiing`, `other` |
 | `weekly_hours` | Training hours per week | `under_2`, `2_to_5`, `5_to_10`, `over_10` |
 | `practice` | Practice | `leisure`, `amateur_competition`, `elite` |
 | `sensors` | Sensors owned (several choices, `none` alone) | `chest_strap`, `sports_watch`, `ring_or_band`, `none` |
 | `hrv_tracking` | Do you already measure your HRV? | `never`, `sometimes`, `every_morning` |
-| `hrv_app` | Free text, only with `sometimes` or `every_morning` | 1–50 characters |
+| `hrv_app` | Free text, only with `sometimes` or `every_morning` | 1–50 printable characters |
 | `goals` | What do you expect most? (two choices at most) | `recovery`, `training_load`, `progress`, `overtraining`, `body_awareness`, `curiosity` |
 
 To publish new questions: add a model for the new version, deploy, then change the setting (`UPDATE cardioanalysis.app_settings SET value = '"2027-06"', updated_at = now() WHERE key = 'survey_version';`). Earlier answers then show `up_to_date: false`.
@@ -774,12 +779,21 @@ On `V-x.y.z` tags, which must match the version in `pyproject.toml`, the pipelin
 To build and run it locally:
 
 ```bash
-docker build -t cardioanalysis-api .
+docker build -f build/Dockerfile -t cardioanalysis-api .
 # docker run --env-file does not strip quotes: use an env file without quotes around values
 docker run --rm -p 8001:8000 --env-file .env.docker cardioanalysis-api
 ```
 
-The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embeds no `.env` file (see `.dockerignore`).
+The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embeds no `.env` file (see `.dockerignore`, at the root of the build context). It holds no pip: nothing can be installed in it once built.
+
+### Behind a reverse proxy
+
+The limit of the public routes counts calls per client address. The image starts uvicorn with `--proxy-headers`: uvicorn reads `X-Forwarded-For` from the right and keeps the first address that is not in `FORWARDED_ALLOW_IPS`. Set it to the address of the reverse proxy (an ingress, a load balancer), and make the proxy add the client's address to `X-Forwarded-For` or replace the header.
+
+- **Too wide** (`*`, or a whole network the clients can reach): a client writes any address in `X-Forwarded-For` and escapes the limit.
+- **Without the proxy** (the default `127.0.0.1,::1` when the proxy is elsewhere): every visitor has the proxy's address and they all share one limit.
+
+`tests/test_forwarded.py` checks this behaviour of uvicorn.
 
 
 ## Roadmap

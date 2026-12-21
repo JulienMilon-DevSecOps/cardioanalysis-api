@@ -17,6 +17,7 @@ import anyio
 import pytest
 from cardiolab.sensors_tools import RECORDING_FORMATS, RECORDING_TYPES
 from cardiolab.signals.quality import GRADES
+from cardiolab.signals.rr import RRSeries
 from fastapi.testclient import TestClient
 
 from app import uploads
@@ -161,7 +162,7 @@ class TestRefusals:
             (b"", "unreadable_file"),
             (b" \n\n", "unreadable_file"),
             (b"a,rr\n1," + b"9" * 200_000, "unreadable_file"),
-            (b"1e308\n" * 10, "unreadable_file"),
+            (b"1e308\n" * 10, "no_rr_intervals"),  # dropped by cardiolab (MAX_RR_MS)
             (b"0\n0\n", "no_rr_intervals"),
             (b"a,rr\n1,abc\n", "no_rr_intervals"),
         ],
@@ -213,6 +214,35 @@ class TestRefusals:
         assert response.status_code == 422
         assert response.json()["detail"]["code"] == "recording_too_long"
 
+    def test_absurd_value_dropped(self, client: TestClient, user_id: str) -> None:
+        """A value no heart makes (damaged file) is dropped, the rest described."""
+        beats = [str(b) for b in _beats(330)]
+        beats[150] = "1800"  # an artefact, for the correction to run
+        beats.insert(200, "1e43")
+
+        response = _send(client, user_id, "\n".join(beats).encode())
+
+        assert response.status_code == 200
+        assert response.json()["n_beats"] == 330
+        assert response.json()["quality"]["grade"] == "good"
+
+    def test_correction_failure_refused(
+        self, client: TestClient, user_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A correction cardiolab cannot compute: ``unusable_signal``, never 500."""
+
+        def broken(*_args: object, **_kwargs: object) -> None:
+            raise ValueError("x must be strictly increasing")
+
+        monkeypatch.setattr(RRSeries, "correct_artifacts", broken)
+        beats = _beats(330)
+        beats[150] = 1800
+
+        response = _send(client, user_id, _text(beats))
+
+        assert response.status_code == 422
+        assert response.json()["detail"]["code"] == "unusable_signal"
+
     def test_without_file(self, client: TestClient, user_id: str) -> None:
         """Standard validation error."""
         response = client.post(_URL, headers=auth_headers(user_id))
@@ -234,7 +264,7 @@ class TestRefusals:
     ) -> None:
         """An unexpected error does not leave the file behind either."""
 
-        def crash(path: str):
+        def crash(path: str, max_beats: int | None = None):
             assert Path(path).read_bytes() == _RESTING
             assert Path(path).parent == temp_dir
             raise RuntimeError("bug")
