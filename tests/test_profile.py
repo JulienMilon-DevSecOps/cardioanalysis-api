@@ -4,6 +4,8 @@ Accounts, consents and cardiolab's repository live in in-memory fakes
 (``tests/fakes.py``). User ids are random test UUIDs.
 """
 
+import json
+import logging
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
@@ -297,6 +299,35 @@ class TestReplaceProfile:
 
         assert response.status_code == 422
         assert response.json()["detail"][0]["loc"][:2] == ["body", field]
+        assert "input" not in response.json()["detail"][0]
+
+    @pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
+    @pytest.mark.parametrize("field", ["height_cm", "weight_kg"])
+    def test_non_finite_value(
+        self,
+        client: TestClient,
+        user_id: str,
+        caplog: pytest.LogCaptureFixture,
+        field: str,
+        value: str,
+    ) -> None:
+        """NaN and Infinity give a 422, and the body never reaches the log."""
+        body = {**_BODY, field: "__value__"}
+        raw = json.dumps(body).replace('"__value__"', value)
+
+        with caplog.at_level(logging.DEBUG):
+            response = client.put(
+                _URL,
+                content=raw,
+                headers={**auth_headers(user_id), "Content-Type": "application/json"},
+            )
+
+        assert response.status_code == 422
+        (error,) = response.json()["detail"]
+        assert error["loc"] == ["body", field]
+        assert "input" not in error
+        assert "62.0" not in caplog.text
+        assert "170.5" not in caplog.text
 
     def test_rest_not_below_max(self, client: TestClient, user_id: str) -> None:
         """The resting heart rate is lower than the maximum."""

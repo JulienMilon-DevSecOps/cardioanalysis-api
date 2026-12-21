@@ -521,7 +521,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |
 | Joining the waiting list while registration is open | 409 | `registration_open` |
 | Notifying the waiting list while registration is closed or full | 409 | `registration_closed`, `registration_full` |
-| Invalid body or parameter | 422 | — |
+| Invalid body or parameter (standard validation format, see below) | 422 | — |
 | Too many calls to a public route | 429 | `rate_limited` |
 | Consent for a document version that is not in force | 422 | `consent_version_mismatch` |
 | Beta survey: answers for a version that is not in force | 422 | `survey_version_mismatch` |
@@ -533,6 +533,8 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Survey version not configured, or unknown to the API | 503 | `survey_unavailable` |
 | No SMTP settings when notifying the waiting list | 503 | `mailer_unavailable` |
 | Database unreachable | 503 | — |
+
+**Standard validation format.** An invalid body or parameter answers `422` with `{"detail": [{"type", "loc", "msg", "ctx"}]}`, one item per error: `loc` is the place of the field (`["body", "weight_kg"]`), `ctx` gives the limits of the schema only (`{"le": 300}`, `{"max_length": 50}`) and is left out without them. The value sent is never repeated, as it may be health data, and nothing is logged (`app/validation.py`). `NaN` and `Infinity` are refused like any invalid value.
 
 ### Account deletion
 

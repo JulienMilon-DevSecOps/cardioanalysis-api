@@ -9,7 +9,7 @@ import time
 
 from fastapi import FastAPI, Request
 
-from app import access_log
+from app import access_log, validation
 from app.config import APP_VERSION, CORS_ALLOWED_ORIGINS
 from app.cors import allow_origins, parse_origins
 from app.routers import (
@@ -95,6 +95,9 @@ app.include_router(admin_registration_router, prefix=API_V1_PREFIX)
 app.include_router(public_registration_router, prefix=API_V1_PREFIX)
 app.include_router(admin_waitlist_router, prefix=API_V1_PREFIX)
 app.include_router(public_waitlist_router, prefix=API_V1_PREFIX)
+
+# 422 without the values received (they may be health data)
+validation.install(app)
 
 
 @app.middleware("http")
