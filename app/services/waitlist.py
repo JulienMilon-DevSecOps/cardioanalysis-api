@@ -37,10 +37,15 @@ logger = logging.getLogger(__name__)
 WAITLIST_TABLE = "waitlist"
 CLAIM_TIMEOUT_MINUTES = 60
 
-# Deliberately simple: one @, no space nor control character, a dot in the
-# domain. The real check is the e-mail itself (an address that does not exist
-# only costs one failed sending).
-_EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]+$")
+# Deliberately simple: one @, no space, control character, angle bracket,
+# quote or comma (they would let a display name or a second address into the
+# header), and a domain name made of labels: no address in brackets. The real
+# check is the e-mail itself (an address that does not exist only costs one
+# failed sending).
+_EMAIL = re.compile(
+    r"^[^@\s<>()\[\],;:\"\\]{1,64}"
+    r"@(?:[^\W_](?:(?:[^\W_]|-){0,61}[^\W_])?\.)+[^\W\d_]{2,63}$"
+)
 
 
 def normalize_email(value: str) -> str:
