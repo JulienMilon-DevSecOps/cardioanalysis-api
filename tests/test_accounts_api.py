@@ -217,6 +217,41 @@ class TestUpdateMe:
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
         assert accounts.get(user_id).display_name == "Test"
 
+    @pytest.mark.parametrize(
+        "name",
+        ["Ali\x00ce", "Alice\r\nBob", "Alice\u202eecilA", "Al\u200bice", "Ali\u2028ce"],
+        ids=["nul", "line-break", "direction", "zero-width", "line-separator"],
+    )
+    def test_hidden_characters_are_rejected(
+        self, client: TestClient, accounts: FakeAccountRepository, name: str
+    ) -> None:
+        """Control, invisible or direction characters → 422, never 500 (S4)."""
+        user_id = _user(accounts, AccountStatus.APPROVED)
+
+        response = client.patch(
+            "/v1/me", headers=_headers(user_id), json={"display_name": name}
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["detail"][0]["loc"] == ["body", "display_name"]
+        assert accounts.get(user_id).display_name == "Test"
+
+    @pytest.mark.parametrize(
+        "name", ["Élise O'Brien", "李雷", "Jo 👩\u200d💻", "<b>x</b>"]
+    )
+    def test_ordinary_names_are_kept(
+        self, client: TestClient, accounts: FakeAccountRepository, name: str
+    ) -> None:
+        """Accents, other scripts, emojis; markup is text, escaped where shown."""
+        user_id = _user(accounts, AccountStatus.APPROVED)
+
+        response = client.patch(
+            "/v1/me", headers=_headers(user_id), json={"display_name": name}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert accounts.get(user_id).display_name == name
+
     def test_pending_account_cannot_change_its_name(
         self, client: TestClient, accounts: FakeAccountRepository
     ) -> None:

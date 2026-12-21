@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * A request waits 10 s at most for the FIT reader, then answers `503 import_busy` with
   `Retry-After`, instead of holding a worker for as long as the other files take.
 
+### Security — Text typed by a person (#50)
+
+* The display name, the free answers of the beta survey, the document versions and the
+  admin filters (`q`, `action`, feature key) refuse control, invisible and direction
+  characters (`422`): a NUL answered an error `500`, and a direction mark could disguise a
+  name shown to administrators or in an e-mail. Accents, other scripts and emojis stay.
+* The waiting list accepts a plain address only: no name, angle brackets, quotes, second
+  address or address in brackets (`422`).
+
 ### Fixed — Damaged files in the preview (#49)
 
 * cardiolab 0.14.1 (`cardiolab[garmin]>=0.14.1`): values above 10,000 ms are dropped when a

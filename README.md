@@ -285,7 +285,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 |--------|----------|----------------|-------------|
 | GET    | `/health` | — (public) | Health check and version |
 | GET    | `/v1/me` | any | The user (`id`, `email`), their account (`status`, `role`, `display_name`, `onboarding_completed`) and [sports profile](#sports-profile). Rejected and suspended accounts get only their status (`profile: null`) |
-| PATCH  | `/v1/me` | approved | Change the display name: `{"display_name": "..."}`, 1–50 characters. E-mail and password are changed in Keycloak |
+| PATCH  | `/v1/me` | approved | Change the display name: `{"display_name": "..."}`, 1–50 printable characters (no control, invisible or direction character: `422`). E-mail and password are changed in Keycloak |
 | PUT    | `/v1/me/profile` | approved, required agreements given | Create or replace the [sports profile](#sports-profile) → the profile, as in `GET /v1/me` |
 | POST   | `/v1/me/onboarding/complete` | approved | Record that the user has seen the welcome screens (applies to all devices) → `204` |
 | DELETE | `/v1/me` | any (a valid token is enough) | Delete the account, all its data and the login → `204` (see [Account deletion](#account-deletion)) |
@@ -491,7 +491,7 @@ No token. Rate limited per client address (`PUBLIC_RATE_LIMIT_PER_MINUTE`, `429 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET    | `/v1/public/registration` | `{"open": true, "reason": null, "closes_at": "…" \| null}`, or `{"open": false, "reason": "closed" \| "full", "closes_at": null}`. The number of places is never given |
-| POST   | `/v1/public/waitlist` | `{"email": "…", "consent": true}` while registration is closed or full → `202 {"status": "accepted"}`, the same for a new or a known address. Open → `409 registration_open` |
+| POST   | `/v1/public/waitlist` | `{"email": "…", "consent": true}` (a plain address: no name, brackets, quotes or second address → `422`) while registration is closed or full → `202 {"status": "accepted"}`, the same for a new or a known address. Open → `409 registration_open` |
 
 ### Errors
 
@@ -633,13 +633,13 @@ Questions of version `2026-12`:
 | Field | Question | Codes |
 |---|---|---|
 | `source` | How did you hear of cardioanalysis? (one choice) | `linkedin`, `strava`, `club_or_coach`, `word_of_mouth`, `other_social_network`, `other` |
-| `source_other` | Free text, only with `other` | 1–50 characters |
+| `source_other` | Free text, only with `other` | 1–50 printable characters |
 | `sports` | Sports practised (several choices) | `running`, `trail`, `cycling`, `swimming`, `triathlon`, `strength`, `team_sports`, `cross_country_skiing`, `other` |
 | `weekly_hours` | Training hours per week | `under_2`, `2_to_5`, `5_to_10`, `over_10` |
 | `practice` | Practice | `leisure`, `amateur_competition`, `elite` |
 | `sensors` | Sensors owned (several choices, `none` alone) | `chest_strap`, `sports_watch`, `ring_or_band`, `none` |
 | `hrv_tracking` | Do you already measure your HRV? | `never`, `sometimes`, `every_morning` |
-| `hrv_app` | Free text, only with `sometimes` or `every_morning` | 1–50 characters |
+| `hrv_app` | Free text, only with `sometimes` or `every_morning` | 1–50 printable characters |
 | `goals` | What do you expect most? (two choices at most) | `recovery`, `training_load`, `progress`, `overtraining`, `body_awareness`, `curiosity` |
 
 To publish new questions: add a model for the new version, deploy, then change the setting (`UPDATE cardioanalysis.app_settings SET value = '"2027-06"', updated_at = now() WHERE key = 'survey_version';`). Earlier answers then show `up_to_date: false`.

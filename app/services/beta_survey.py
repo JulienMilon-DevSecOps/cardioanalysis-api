@@ -19,13 +19,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Literal
 
 from psycopg2 import sql
 from psycopg2.extras import Json
-from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from app.config import DB_SCHEMA
+from app.schemas.text import plain_text
 from app.services.accounts import ACCOUNTS_TABLE, AccountNotFoundError
 
 SURVEY_TABLE = "beta_survey_responses"
@@ -34,9 +35,7 @@ VERSION_SETTING = "survey_version"
 _COLUMNS = ("survey_version", "answers", "submitted_at", "updated_at")
 
 # Short free text ("Other" source, HRV app): trimmed, 1 to 50 characters
-ShortText = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)
-]
+ShortText = plain_text(50)
 
 
 def _unique(values: list[str] | None, field: str) -> None:
