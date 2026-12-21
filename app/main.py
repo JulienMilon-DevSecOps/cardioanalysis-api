@@ -4,12 +4,9 @@ Creates the FastAPI instance, registers all routers, and manages
 the application lifespan (database connection open and close).
 """
 
-import logging
-import time
+from fastapi import FastAPI
 
-from fastapi import FastAPI, Request
-
-from app import access_log, validation
+from app import access_log, http_guard, validation
 from app.config import APP_VERSION, CORS_ALLOWED_ORIGINS
 from app.cors import allow_origins, parse_origins
 from app.routers import (
@@ -31,8 +28,6 @@ from app.routers import (
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 # from app.routers import parse_router, analyze_router, sessions_router, analytics_router
-
-logger = logging.getLogger(__name__)
 
 description = """
 REST API exposing the **cardiolab** HRV analysis toolkit as an HTTP service.
@@ -67,9 +62,8 @@ app = FastAPI(
     description=description,
     version=APP_VERSION,
     contact={
-        "name": "Julien MILON",
-        "email": "julienmilon.devsecops@gmail.com",
-        # "url": ""
+        "name": "cardioanalysis",
+        "email": "contact@cardioanalysis.fr",
     },
     license_info={
         "name": "AGPL-3.0",
@@ -99,16 +93,8 @@ app.include_router(public_waitlist_router, prefix=API_V1_PREFIX)
 # 422 without the values received (they may be health data)
 validation.install(app)
 
-
-@app.middleware("http")
-async def add_process_time_header(request: Request, call_next):
-    """Measure and attach request processing time to the response headers."""
-    start_time = time.time()
-    response = await call_next(request)
-    process_time = time.time() - start_time
-    logger.debug("Request processed in %.4f seconds", process_time)
-    response.headers["X-Process-Time"] = str(process_time)
-    return response
+# 413 over 64 KB outside the imports; no-store, nosniff, no-referrer everywhere
+http_guard.install(app)
 
 
 # Server logs: time, method, route and status; no address, id or date
