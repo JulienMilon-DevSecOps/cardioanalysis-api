@@ -39,3 +39,10 @@ def test_pip_removed_from_the_final_image() -> None:
 
     assert "pip uninstall --yes" in final
     assert "ensurepip/_bundled" in final
+
+
+def test_no_server_header() -> None:
+    """The image starts uvicorn without its server header."""
+    command = _one(r"^CMD \[(.+)\]$", DOCKERFILE)
+
+    assert '"--no-server-header"' in command
