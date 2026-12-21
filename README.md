@@ -512,6 +512,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
 | Uploaded file over `IMPORT_MAX_SIZE_MB`, or FIT file over 1 MB | 413 | `file_too_large` (+ `max_size_mb`) |
+| Request body over 64 KB, outside `/v1/imports` | 413 | `request_too_large` (+ `max_size_kb`) |
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
 | Importing with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
 | File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; FIT activity with a sport | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
@@ -536,6 +537,8 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Database unreachable | 503 | — |
 
 **Standard validation format.** An invalid body or parameter answers `422` with `{"detail": [{"type", "loc", "msg", "ctx"}]}`, one item per error: `loc` is the place of the field (`["body", "weight_kg"]`), `ctx` gives the limits of the schema only (`{"le": 300}`, `{"max_length": 50}`) and is left out without them. The value sent is never repeated, as it may be health data, and nothing is logged (`app/validation.py`). `NaN` and `Infinity` are refused like any invalid value.
+
+**Limits and headers.** A request body is read up to 64 KB, outside `/v1/imports` which has its own limits; over it, `413 request_too_large`, also for a body sent in chunks (`app/http_guard.py`). Every response, errors included, carries `Cache-Control: no-store` (no copy of health data in a browser or proxy cache), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The image starts uvicorn with `--no-server-header`.
 
 ### Account deletion
 
