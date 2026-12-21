@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * The format stays the standard one (`type`, `loc`, `msg`): a client reading `loc` needs no
   change.
 
+### Security — Cost of reading a file (#48)
+
+* A file of more than 10,000 beats is refused in every format (`422 recording_too_long`),
+  FIT files included, before the quality is computed. Text files already had this limit in
+  lines.
+* A request waits 10 s at most for the FIT reader, then answers `503 import_busy` with
+  `Retry-After`, instead of holding a worker for as long as the other files take.
+
 ## [0.4.0] - 2026-12-21
 
 **Upgrading from 0.3.0**: apply the API migration `A009` (`python -m app.migrate`) and the
