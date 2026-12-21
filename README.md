@@ -135,7 +135,7 @@ cardioanalysis-api/
 │   ├── migrate.py            # Command line: python -m app.migrate
 │   └── accounts.py           # Command line: python -m app.accounts (first administrator)
 ├── tests/                    # Unit, integration and end-to-end tests (see Tests)
-├── Dockerfile                # Production image (multi-stage, non-root)
+├── build/Dockerfile          # Production image (multi-stage, non-root, no pip)
 ├── .gitlab-ci.yml            # Centralised pipeline (component python-fastapi)
 ├── pyproject.toml, uv.lock   # Dependencies; ruff, pytest and coverage settings
 ├── .env.example              # Configuration template (fictitious values)
@@ -775,12 +775,12 @@ On `V-x.y.z` tags, which must match the version in `pyproject.toml`, the pipelin
 To build and run it locally:
 
 ```bash
-docker build -t cardioanalysis-api .
+docker build -f build/Dockerfile -t cardioanalysis-api .
 # docker run --env-file does not strip quotes: use an env file without quotes around values
 docker run --rm -p 8001:8000 --env-file .env.docker cardioanalysis-api
 ```
 
-The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embeds no `.env` file (see `.dockerignore`).
+The image runs as a non-root user, exposes a `HEALTHCHECK` on `/health` and embeds no `.env` file (see `.dockerignore`, at the root of the build context). It holds no pip: nothing can be installed in it once built.
 
 
 ## Roadmap

@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * A request waits 10 s at most for the FIT reader, then answers `503 import_busy` with
   `Retry-After`, instead of holding a worker for as long as the other files take.
 
+### Security — No pip in the image (#53)
+
+* The image no longer holds pip, nor the copy kept by `ensurepip`: they are not needed to run
+  the API, and brought vulnerable packages (msgpack, setuptools, urllib3). uv is copied from
+  its official image, at the version of the CI, instead of being installed with pip.
+* The `Dockerfile` moves to `build/Dockerfile`; the build context stays the root of the
+  project (`docker build -f build/Dockerfile .`).
+
 ### Changed — Beats counted while reading (#51)
 
 * cardiolab 0.15.0: a FIT file of more than 10,000 beats is refused once read, before any
