@@ -112,6 +112,8 @@ class TestCheckAnswers:
             {"hrv_app": "Elite HRV"},
             {"source": "other", "source_other": "x" * 51},
             {"source": "other", "source_other": "   "},
+            {"source": "other", "source_other": "For\x00um"},
+            {"source": "other", "source_other": "For\u202eum"},
         ],
         ids=[
             "unknown-question",
@@ -129,6 +131,8 @@ class TestCheckAnswers:
             "hrv-app-alone",
             "text-too-long",
             "blank-text",
+            "text-with-nul",
+            "text-with-direction-mark",
         ],
     )
     def test_invalid_answers(self, answers: dict) -> None:

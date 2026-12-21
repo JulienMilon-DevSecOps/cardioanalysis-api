@@ -218,6 +218,17 @@ class TestListAccounts:
         assert [a["user_id"] for a in by_name.json()["items"]] == [alice]
         assert other in [a["user_id"] for a in by_id.json()["items"]]
 
+    @pytest.mark.parametrize(
+        "url", ["/v1/admin/accounts?q=a%00b", "/v1/admin/audit?action=a%00b"]
+    )
+    def test_hidden_characters_in_filters(
+        self, client: TestClient, admin: str, url: str
+    ) -> None:
+        """A NUL in a search → 422, never a database error (S4)."""
+        response = client.get(url, headers=_headers(admin))
+
+        assert response.status_code == 422
+
     def test_pagination(
         self, client: TestClient, store: FakeAccountRepository, admin: str
     ) -> None:
