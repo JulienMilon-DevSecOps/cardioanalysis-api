@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed — CI
 
-* Shared pipeline 1.1.0 (`python-fastapi@1.1.0`): the jobs common to all languages (secret
+* Shared pipeline 1.1.1 (`python-fastapi@1.1.1`): the jobs common to all languages (secret
   detection, Dockerfile check, image build, scan and publication) now come from
   `pipeline-commune-centralisee`. Same jobs, same inputs, no change in behaviour.
 
