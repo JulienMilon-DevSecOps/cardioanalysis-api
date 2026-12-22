@@ -1,0 +1,10 @@
+# Vulnérabilités des dépendances acceptées en connaissance de cause (job
+# dependency-scan de la pipeline centralisée, 1.0.1 ou plus). Une par ligne :
+# identifiant, justification, date de revue. Retirer la ligne dès qu'une version
+# corrigée existe (uv lock --upgrade-package <paquet>).
+
+# Pillow ≤ 13.0.0, ImageMath (division de INT32_MIN par -1). Dépendance de
+# matplotlib, via cardiolab ; l'API n'importe pas cardiolab.visualization, ne lit
+# aucune image et n'appelle jamais ImageMath. Aucune version corrigée au
+# 2026-12-22. Revue : 2027-01-15.
+GHSA-rr9w-vmjp-9cg9
