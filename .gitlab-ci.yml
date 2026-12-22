@@ -1,5 +1,5 @@
 include:
-  - component: $CI_SERVER_FQDN/project-jmilon-devsecops/ci-cd/pipeline-python-centralisee/python-fastapi@1.0.0
+  - component: $CI_SERVER_FQDN/project-jmilon-devsecops/ci-cd/pipeline-python-centralisee/python-fastapi@1.0.1
     # Tous les inputs sont écrits, même quand la valeur est celle par défaut,
     # pour voir d'un coup d'œil ce qui est actif (référence : docs/components.md
     # de la pipeline centralisée).
