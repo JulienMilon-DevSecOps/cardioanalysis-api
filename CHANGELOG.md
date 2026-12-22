@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-22
+
+**Upgrading from 0.4.0**: no migration and no reprocessing. cardiolab 0.15.0 is required
+(`uv sync`). Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` (see "Behind a reverse
+proxy" in the README).
+
+### Security — Accepted vulnerability
+
+* `.pip-audit-ignore` accepts GHSA-rr9w-vmjp-9cg9 (Pillow, `ImageMath`), published on
+  2026-12-22 with no fixed version: Pillow comes with matplotlib through cardiolab, and the
+  API never reads an image nor calls `ImageMath`. The CI uses version 1.0.1 of the shared
+  pipeline, which reads this file. To be removed as soon as a fixed Pillow is released.
+
 ### Security — Validation errors (#47)
 
 * A `422` for an invalid body or parameter no longer repeats the value sent (`input`), and
@@ -22,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lines.
 * A request waits 10 s at most for the FIT reader, then answers `503 import_busy` with
   `Retry-After`, instead of holding a worker for as long as the other files take.
+* cardiolab 0.15.0 (`cardiolab[garmin]>=0.15.0`): the beats of a FIT file are counted as
+  soon as it is read, before any analysis (type, phases, quality), which frees the FIT reader
+  sooner. Same answer (`422 recording_too_long`).
 
 ### Security — Trust given to the reverse proxy (#51)
 
@@ -47,12 +63,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its official image, at the version of the CI, instead of being installed with pip.
 * The `Dockerfile` moves to `build/Dockerfile`; the build context stays the root of the
   project (`docker build -f build/Dockerfile .`).
-
-### Changed — Beats counted while reading (#51)
-
-* cardiolab 0.15.0: a FIT file of more than 10,000 beats is refused once read, before any
-  analysis (type, phases, quality), and frees the FIT reader sooner. Same answer
-  (`422 recording_too_long`).
 
 ### Security — Text typed by a person (#50)
 

@@ -40,7 +40,7 @@ wheels = [
 
 [[package]]
 name = "cardioanalysis-api"
-version = "0.4.0"
+version = "0.4.1"
 source = { editable = "." }
 dependencies = [
     { name = "cardiolab", extra = ["garmin"] },
