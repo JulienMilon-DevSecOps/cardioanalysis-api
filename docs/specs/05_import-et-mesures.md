@@ -1,6 +1,6 @@
 # 05 — Import et mesures
 
-> Version : 0.4.0, en cours. Tests manuels : [05](../tests-manuels/05_import-et-mesures.md).
+> Version : 0.4.0, complétée en 0.4.1 (IMP-06). Tests manuels : [05](../tests-manuels/05_import-et-mesures.md).
 
 ## Besoin
 

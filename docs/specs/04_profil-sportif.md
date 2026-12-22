@@ -1,6 +1,6 @@
 # 04 — Profil sportif
 
-> Version : 0.4.0, en cours. Tests manuels : [04](../tests-manuels/04_profil-sportif.md).
+> Version : 0.4.0. Tests manuels : [04](../tests-manuels/04_profil-sportif.md).
 
 ## Besoin
 

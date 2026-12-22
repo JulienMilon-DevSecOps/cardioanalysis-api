@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cardioanalysis-api"
-version = "0.4.0"
+version = "0.4.1"
 description = "REST API exposing cardiolab HRV analysis as an HTTP service"
 authors = [{name = "Julien MILON", email = "contact@cardioanalysis.fr"}]
 readme = "README.md"
