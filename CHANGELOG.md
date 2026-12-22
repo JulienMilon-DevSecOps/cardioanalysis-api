@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 (`uv sync`). Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` (see "Behind a reverse
 proxy" in the README).
 
+### Security — Accepted vulnerability
+
+* `.pip-audit-ignore` accepts GHSA-rr9w-vmjp-9cg9 (Pillow, `ImageMath`), published on
+  2026-12-22 with no fixed version: Pillow comes with matplotlib through cardiolab, and the
+  API never reads an image nor calls `ImageMath`. The CI uses version 1.0.1 of the shared
+  pipeline, which reads this file. To be removed as soon as a fixed Pillow is released.
+
 ### Security — Validation errors (#47)
 
 * A `422` for an invalid body or parameter no longer repeats the value sent (`input`), and
