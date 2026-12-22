@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — CI
+
+* Shared pipeline 1.1.0 (`python-fastapi@1.1.0`): the jobs common to all languages (secret
+  detection, Dockerfile check, image build, scan and publication) now come from
+  `pipeline-commune-centralisee`. Same jobs, same inputs, no change in behaviour.
+
 ## [0.4.1] - 2026-12-22
 
 **Upgrading from 0.4.0**: no migration and no reprocessing. cardiolab 0.15.0 is required

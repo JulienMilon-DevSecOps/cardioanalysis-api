@@ -1,8 +1,8 @@
 include:
-  - component: $CI_SERVER_FQDN/project-jmilon-devsecops/ci-cd/pipeline-python-centralisee/python-fastapi@1.0.1
+  - component: $CI_SERVER_FQDN/project-jmilon-devsecops/ci-cd/pipeline-python-centralisee/python-fastapi@1.1.0
     # Tous les inputs sont écrits, même quand la valeur est celle par défaut,
-    # pour voir d'un coup d'œil ce qui est actif (référence : docs/components.md
-    # de la pipeline centralisée).
+    # pour voir d'un coup d'œil ce qui est actif (référence : docs/variables.md
+    # de la pipeline centralisée : défauts et valeurs acceptées).
     inputs:
       # ── Python et dépendances ──────────────────────────────────────────────
       python_version: "3.13"
@@ -50,7 +50,7 @@ include:
       image_signing_enabled: false           # signature cosign — INACTIF, prévue avec le déploiement (0.12.0)
 
 variables:
-  # Réglages sans input (restent en variables, voir docs/components.md)
+  # Réglages sans input (restent en variables, voir docs/variables.md)
   # Même version que le uv local (`uv --version`) : un uv plus ancien peut refuser le uv.lock
   UV_VERSION: "0.13.6"
   # Niveaux signalés par le job dockerfile-check (valeur par défaut)
