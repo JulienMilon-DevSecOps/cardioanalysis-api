@@ -456,6 +456,28 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Orthostatic test.** `phases` places the lying, transition and standing phases on the time axis. The spectrum and the cloud are those of one phase: `phase=supine` (default) or `standing`.
 - **Refusals.** `422 phase_not_available` for a phase on a resting measurement or a series over time; `404 raw_data_missing` for a measurement without stored RR intervals (older imports); `422 phases_not_detected` if the current cardiolab no longer finds the phases of a test.
 
+### Fitness
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| GET    | `/v1/me/baseline` | approved + `readiness` | The personal norm the morning score is compared with |
+
+**Personal norm** (rules `FOR` in [docs/specs/06](docs/specs/06_forme.md)):
+
+```json
+{
+  "protocol": "resting",
+  "mean_rmssd": 48.2, "std_rmssd": 6.1, "mean_ln_rmssd": 3.87, "mean_hr": 54.3,
+  "window": 7, "measurement_count": 7,
+  "first_date": "2026-12-10", "last_date": "2026-12-19",
+  "ready": true
+}
+```
+
+- **Measurements, not days.** The norm is cardiolab's `Baseline` over the last `window` measurements (7, cardiolab's default) of the primary protocol of the profile, the lying phase for the orthostatic test, `poor` ones left out. After a break, `first_date` goes further back.
+- **Ready.** `ready` is `true` once `measurement_count` reaches `window`: from then on, the score compares with this norm. Without any measurement: `200` with `ready: false`, `measurement_count: 0` and `null` values. `std_rmssd` needs two measurements.
+- Values are not rounded. There is no parameter: a norm of another size would not be the score's.
+
 ### Administration
 
 These routes are reserved to **approved** accounts whose `accounts.role` is `admin`. No route returns health data: no measurement, score or HRV profile. Every change is recorded in the journal, in the same transaction as the change.

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Personal norm
+
+* `GET /v1/me/baseline` (feature `readiness`): the norm the morning score is compared
+  with — mean and standard deviation of RMSSD, mean lnRMSSD, mean heart rate, over the
+  last 7 measurements of the primary protocol (lying phase for the orthostatic test),
+  `poor` ones left out. The window counts measurements, not days; `ready` once it is full.
+  Rules `FOR-01` to `FOR-08` in `docs/specs/06_forme.md` (#11).
+
+### Changed — cardiolab 0.16.0
+
+* cardiolab 0.16.0 is required. It no longer installs matplotlib nor Pillow: the image is
+  lighter, and `.pip-audit-ignore` (Pillow, GHSA-rr9w-vmjp-9cg9) is removed.
+* Training loads are recomputed with `update_training_session(user_id, activity_id, …)`:
+  a session can only be changed for its owner (#11).
+
 ### Security — Hardening before deployment
 
 * `API_DOCS_ENABLED`: `/docs`, `/redoc` and `/openapi.json` are **off by default**
