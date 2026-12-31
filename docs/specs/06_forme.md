@@ -1,6 +1,6 @@
 # 06 — Forme
 
-> Version : 0.5.0, en cours (#11, corrigée avec #12 ; complétée par #12, #55 et #56). Tests manuels : à la
+> Version : 0.5.0, en cours (#11, #12 ; complétée par #55 et #56). Tests manuels : à la
 > clôture de la version (#57).
 
 ## Besoin
@@ -28,6 +28,26 @@ moyenne, jour demandé, nombre de jours couverts, nombre de mesures utilisées e
 première et dernière date.
 L'écart-type demande au moins deux mesures.
 
+## Score du jour et historique
+
+Le score du matin va de 0 à 100 ; 50 est l'état habituel. Il est calculé et enregistré à
+l'import (spec 05) ; ces routes le lisent.
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **FOR-10** | Le score donné est celui **enregistré**, jamais recalculé à la lecture. Un import ou une suppression le met à jour (IMP-40). | auto |
+| **FOR-11** | Seule la **mesure principale** du profil est lue. Pour le test orthostatique, le score est celui de la phase allongée. | auto |
+| **FOR-12** | La **zone** est un code de cardiolab, d'après le score exact, non arrondi. Le libellé et la recommandation sont écrits par le site. | auto |
+| **FOR-13** | Un score est **personnel** (`personal`) s'il y a au moins 6 mesures, hors qualité médiocre, dans les 28 jours précédents. Sinon il vaut 50 par défaut. | auto |
+| **FOR-14** | Un jour **sans mesure** donne une réponse réussie, sans score, avec la dernière mesure d'avant ce jour s'il y en a une. | auto |
+| **FOR-15** | L'historique a un point par jour mesuré, du plus ancien au plus récent ; les jours sans mesure sont absents. Une période sans mesure donne une liste vide. | auto |
+| **FOR-16** | La période est obligatoire, bornes comprises, de **366 jours** au plus. | auto |
+| **FOR-17** | Les mesures de qualité médiocre restent visibles, avec leur qualité. | auto |
+| **FOR-18** | Les **4 composantes** (lnRMSSD, FC de repos, tendance de la semaine, DFA α1) sont des scores de 0 à 100, donnés avec leur poids. Elles sont calculées à la lecture, avec le même résultat que sur tout l'historique : toujours pour le score du jour, sur demande pour l'historique. | auto |
+
+Le total des composantes est le score enregistré, sauf pour une ancienne mesure sans
+intervalles RR : son score n'est plus recalculé et peut venir d'une version précédente.
+
 ## Refus
 
 | Situation | Statut | Code | Règle |
@@ -35,8 +55,11 @@ L'écart-type demande au moins deux mesures.
 | Compte non approuvé | 403 | `account_pending`, `account_rejected`, `account_suspended` | FOR-07 |
 | Fonctionnalité fermée | 403 | `feature_disabled` | FOR-07 |
 | Jour à venir | 422 | `future_date` | FOR-09 |
+| Début après la fin | 422 | `invalid_period` | FOR-16 |
+| Plus de 366 jours | 422 | `period_too_long` | FOR-16 |
 
 ## Hors périmètre
 
 - Choisir la période : la normale ne serait plus celle du score.
-- Score du jour et historique (#12), stabilité (#55), export (#56) : à venir dans cette spec.
+- Signaux de vigilance ; séances sur le graphique (V-0.6.0).
+- Stabilité (#55), export (#56) : à venir dans cette spec.

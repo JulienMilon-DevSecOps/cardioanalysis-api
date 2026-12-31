@@ -461,6 +461,8 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | Method | Endpoint | Access | Description |
 |--------|----------|--------|-------------|
 | GET    | `/v1/me/baseline` | approved + `readiness` | The personal norm the morning score is compared with (query `date`) |
+| GET    | `/v1/readiness/today` | approved + `readiness` | Readiness score of the day, its zone and its components (query `date`) |
+| GET    | `/v1/readiness?from=&to=&components=` | approved + `readiness` | Readiness scores over a period of 366 days at most |
 
 **Personal norm** (rules `FOR` in [docs/specs/06](docs/specs/06_forme.md)):
 
@@ -478,6 +480,25 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Ready.** `ready` is `true` from `min_measurements` on: the 7th measurement is the first with a personal score. Without any measurement: `200` with `ready: false`, `measurement_count: 0` and `null` values. `std_rmssd` needs two measurements.
 - **`date`** (query, optional) is the user's own day, sent by the site: the API does not know their time zone. Default: today in UTC. In the future → `422 future_date`.
 - Values are not rounded. The period cannot be chosen: another norm would not be the score's.
+
+**Readiness** — `GET /v1/readiness/today?date=2026-12-20`:
+
+```json
+{
+  "date": "2026-12-20", "score": 73.2, "zone": "excellent_recovery",
+  "quality": {"grade": "good", "artifact_pct": 0.8}, "personal": true,
+  "protocol": "resting",
+  "components": {"ln_rmssd": 73.0, "resting_hr": 69.4, "trend": 75.0, "dfa_alpha1": 80.0},
+  "weights": {"ln_rmssd": 0.45, "resting_hr": 0.25, "trend": 0.2, "dfa_alpha1": 0.1},
+  "last": null
+}
+```
+
+- **Stored scores**, those of the primary protocol, never recomputed on reading. `zone` is a code (`excellent_recovery`, `good_recovery`, `normal`, `light_fatigue`, `high_fatigue`): the site writes the label and the advice.
+- **`personal`** is `false` with fewer than 6 measurements in the 28 days before: the score is then 50 by default.
+- **Day without a measurement**: `200` with `score: null`; `last` holds the most recent measurement before.
+- **Components** are scores from 0 to 100 as well, not the measured quantities.
+- **History**: `{"protocol", "zones", "weights", "items"}`. `items` has one point per measured day, oldest first; `components` is `null` without `components=true`. `zones` gives the lowest score of each zone, for the bands of the chart. `from` and `to` are required → `422 invalid_period`, `422 period_too_long`.
 
 ### Administration
 
@@ -544,7 +565,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
 | Importing with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
 | File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; FIT activity with a sport | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
-| Measurements: `from` after `to`; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `phase_not_available` |
+| Measurements and readiness: `from` after `to`; readiness over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |
