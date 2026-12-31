@@ -215,7 +215,7 @@ uv run python -m app.migrate              # apply them
 uv run uvicorn app.main:app --reload --port 8001
 ```
 
-- Interactive documentation: `http://localhost:8001/docs`. Use *Authorize* with a Keycloak access token.
+- Interactive documentation: `http://localhost:8001/docs`, with `API_DOCS_ENABLED=true` in `.env`. Use *Authorize* with a Keycloak access token.
 - Health check: `curl http://localhost:8001/health`.
 - To use another environment file: `ENV_FILE=.env.other uv run uvicorn app.main:app --port 8001`.
 
@@ -240,7 +240,8 @@ Settings are environment variables. They are read from `.env` at the project roo
 |----------|-------------|---------|
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Application database, accessed with the role that owns the application schema | `localhost`, `5432`… |
 | `DB_SCHEMA` | Application schema: the API tables and the migration tracking table | `cardioanalysis` |
-| `KEYCLOAK_ISSUER` | Realm URL, exactly as in the tokens' `iss` claim. Public keys are read from `{issuer}/protocol/openid-connect/certs`. If empty, protected routes answer `503` | `https://auth.example.com/realms/cardioanalysis` |
+| `KEYCLOAK_ISSUER` | Realm URL, exactly as in the tokens' `iss` claim. Public keys are read from `{issuer}/protocol/openid-connect/certs`. If empty, protected routes answer `503`. Must use `https`, except on `localhost`, `127.0.0.1` or `::1`: otherwise the API refuses to start | `https://auth.example.com/realms/cardioanalysis` |
+| `KEYCLOAK_ALLOW_INSECURE_HTTP` | `true`: accept a plain-`http` issuer on another machine, with a warning in the log at every start. Only for a private network without HTTPS yet; never in a test or production environment | `false` |
 | `KEYCLOAK_AUDIENCE` | Audience the access tokens must carry | `cardioanalysis-api` |
 | `KEYCLOAK_ADMIN_CLIENT_ID`, `KEYCLOAK_ADMIN_CLIENT_SECRET` | The API's service account (`client_credentials`, `manage-users` role only). The secret is never logged or returned. If it is empty, first calls, deletions and suspensions answer `503 auth_admin_unavailable` | `cardioanalysis-admin`, — |
 | `DB_HOST_TEST`, `DB_PORT_TEST`, `DB_NAME_TEST`, `DB_USER_TEST`, `DB_PASSWORD_TEST`, `DB_SCHEMA_TEST` | Database for the integration tests. Never point it at a real database | — |
@@ -251,6 +252,8 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `MAIL_ADMIN_TO` | Recipient of the « new request » notification; empty → none | `admin@example.com` |
 | `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
 | `CORS_ALLOWED_ORIGINS` | Web sites allowed to call the API from a browser: comma-separated origins, without a trailing slash (`http://localhost:5173` for a local Vite site). Empty → none. `*` or a malformed origin stops the start. Cookies are never accepted | `https://app.example.com` |
+| `ALLOWED_HOSTS` | Host names accepted in the `Host` header, comma-separated; `*.example.com` accepts its sub-domains. Another name → `400 invalid_host`. `/health` is exempt (Docker and Kubernetes probes call it by address). Empty → no check: set it at every deployment | `api.example.com` |
+| `API_DOCS_ENABLED` | `true`: publish `/docs`, `/redoc` and `/openapi.json`. Default `false`: the three answer `404` | `true` (local machine) |
 | `IMPORT_MAX_SIZE_MB` | Maximum size of an uploaded file, in MB; over it → `413 file_too_large` | `10` |
 | `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, see `FORWARDED_ALLOW_IPS` | `30` |
 | `FORWARDED_ALLOW_IPS` | Read by uvicorn, which the image starts with `--proxy-headers`: addresses of the reverse proxies whose `X-Forwarded-For` is trusted, comma-separated. Give the proxy's address only, never `*` (see [Behind a reverse proxy](#behind-a-reverse-proxy)) | `127.0.0.1,::1` |
@@ -278,7 +281,7 @@ uvicorn writes one line per request, with its time, method, route and status:
 
 ## API reference
 
-Business routes are under `/v1`. `/health` stays at the root. The full, always up-to-date contract is the OpenAPI documentation at `/docs`.
+Business routes are under `/v1`. `/health` stays at the root. The full, always up-to-date contract is the OpenAPI documentation at `/docs` (when `API_DOCS_ENABLED=true`).
 
 ### Current user
 
@@ -513,6 +516,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Status change not allowed, on one's own account, or on another administrator | 409 | `invalid_transition` (+ `current_status`), `own_account`, `admin_account` |
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
 | Uploaded file over `IMPORT_MAX_SIZE_MB`, or FIT file over 1 MB | 413 | `file_too_large` (+ `max_size_mb`) |
+| `Host` header not in `ALLOWED_HOSTS` | 400 | `invalid_host` |
 | Request body over 64 KB, outside `/v1/imports` | 413 | `request_too_large` (+ `max_size_kb`) |
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
 | Importing with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
@@ -794,6 +798,14 @@ The limit of the public routes counts calls per client address. The image starts
 - **Without the proxy** (the default `127.0.0.1,::1` when the proxy is elsewhere): every visitor has the proxy's address and they all share one limit.
 
 `tests/test_forwarded.py` checks this behaviour of uvicorn.
+
+At every deployment, also set:
+
+- `ALLOWED_HOSTS` to the public name of the API: a request for another name (an address, a
+  name pointed at the server by someone else) is refused with `400 invalid_host`;
+- `CORS_ALLOWED_ORIGINS` to the address of the web site;
+- `KEYCLOAK_ISSUER` in `https`; `KEYCLOAK_ALLOW_INSECURE_HTTP` stays unset;
+- `API_DOCS_ENABLED` unset, unless the documentation must be public.
 
 
 ## Roadmap

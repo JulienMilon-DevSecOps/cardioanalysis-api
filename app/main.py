@@ -1,13 +1,24 @@
 """FastAPI application factory.
 
-Creates the FastAPI instance, registers all routers, and manages
-the application lifespan (database connection open and close).
+Creates the FastAPI instance and registers all routers. At startup, the
+Keycloak issuer is checked (https, except on the local machine).
 """
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
 from app import access_log, http_guard, validation
-from app.config import APP_VERSION, CORS_ALLOWED_ORIGINS
+from app.auth.issuer import check_issuer
+from app.config import (
+    ALLOWED_HOSTS,
+    API_DOCS_ENABLED,
+    APP_VERSION,
+    CORS_ALLOWED_ORIGINS,
+    KEYCLOAK_ALLOW_INSECURE_HTTP,
+    KEYCLOAK_ISSUER,
+)
 from app.cors import allow_origins, parse_origins
 from app.routers import (
     admin_features_router,
@@ -56,7 +67,21 @@ the scientific core of the cardioanalysis platform.
 References: Task Force 1996, Shaffer & Ginsberg 2017.
 """
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Refuse to start with a plain-http Keycloak issuer (app/auth/issuer.py)."""
+    check_issuer(KEYCLOAK_ISSUER, allow_insecure_http=KEYCLOAK_ALLOW_INSECURE_HTTP)
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
+    # /docs, /redoc and /openapi.json only when asked for (API_DOCS_ENABLED);
+    # app.openapi() keeps working for the generation of the front's types
+    docs_url="/docs" if API_DOCS_ENABLED else None,
+    redoc_url="/redoc" if API_DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if API_DOCS_ENABLED else None,
     title="cardioanalysis-api",
     summary="HRV analysis REST API for cardiac monitoring and athlete performance tracking.",
     description=description,
@@ -93,8 +118,9 @@ app.include_router(public_waitlist_router, prefix=API_V1_PREFIX)
 # 422 without the values received (they may be health data)
 validation.install(app)
 
-# 413 over 64 KB outside the imports; no-store, nosniff, no-referrer everywhere
-http_guard.install(app)
+# 413 over 64 KB outside the imports; 400 for an unknown host name (none
+# checked when ALLOWED_HOSTS is empty); no-store, nosniff, no-referrer everywhere
+http_guard.install(app, http_guard.parse_hosts(ALLOWED_HOSTS))
 
 
 # Server logs: time, method, route and status; no address, id or date
