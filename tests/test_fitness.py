@@ -45,6 +45,8 @@ class _Test:
 
     date: str
     supine: HRVFeatures
+    readiness_score: float | None = None
+    quality: SignalQuality | None = None
 
 
 @pytest.fixture
