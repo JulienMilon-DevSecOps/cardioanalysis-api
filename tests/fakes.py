@@ -201,7 +201,13 @@ class FakeAccountRepository:
         account = self.accounts.get(user_id)
         if account is None:
             raise AccountNotFoundError(user_id)
-        target = next_status(action, account.status, user_id=user_id, actor_id=actor_id)
+        target = next_status(
+            action,
+            account.status,
+            role=account.role,
+            user_id=user_id,
+            actor_id=actor_id,
+        )
         updated = self._update(
             user_id,
             status=target,
@@ -237,6 +243,11 @@ class FakeAccountRepository:
             for a in self.accounts.values()
             if a.role is AccountRole.ADMIN and a.status is AccountStatus.APPROVED
         ]
+
+    def is_admin(self, user_id: str) -> bool:
+        """Tell whether ``user_id`` has an account with the administrator role."""
+        account = self.accounts.get(user_id)
+        return account is not None and account.role == AccountRole.ADMIN
 
     def is_last_admin(self, user_id: str) -> bool:
         """Tell whether ``user_id`` is the only approved administrator."""
