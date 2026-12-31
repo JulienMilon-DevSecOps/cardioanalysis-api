@@ -24,6 +24,7 @@ from cardiolab.sensors_tools import Recording
 from cardiolab.signals.quality import signal_quality
 from cardiolab.signals.rr import RRSeries
 
+from app.routers.measurement_csv import COLUMNS, measurements_csv
 from app.routers.measurement_views import summary
 from app.services import db
 from app.services.fitness import (
@@ -458,6 +459,27 @@ def test_stability_reads_only_its_owner(repo: HRVRepository, protocol: str) -> N
     assert (found, [p.date for p in mine]) == (protocol, [str(d) for d in days[1:]])
     assert [p.state is None for p in mine] == [True] * 11 + [False]
     assert [(p.n_7d, p.state) for p in theirs] == [(1, None)]
+
+
+@pytest.mark.parametrize("protocol", ["resting", "orthostatic"])
+def test_export_holds_only_its_owner(repo: HRVRepository, protocol: str) -> None:
+    """GET /v1/measurements/export.csv on real tables, for each protocol."""
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    for i in range(3):
+        _import(repo, user_id, date(2026, 1, 1 + i), seed=i, protocol=protocol)
+    _import(repo, other, date(2026, 1, 9), seed=9, protocol=protocol)
+
+    found = [item for _, item in list_measurements(repo, user_id, protocol)]
+    lines = measurements_csv(protocol, found).decode("utf-8-sig").splitlines()
+
+    assert [line.split(";")[0] for line in lines] == [
+        "date",
+        "2026-01-03",
+        "2026-01-02",
+        "2026-01-01",
+    ]
+    assert {len(line.split(";")) for line in lines} == {len(COLUMNS[protocol])}
+    assert "" not in lines[1].split(";")
 
 
 def test_user_lock_makes_the_second_request_wait() -> None:
