@@ -1,6 +1,6 @@
 # 01 — Comptes et accès
 
-> Version : 0.3.0. Tests manuels : [01](../tests-manuels/01_comptes-et-acces.md).
+> Version : 0.3.0, complétée en 0.5.0 (CPT-31). Tests manuels : [01](../tests-manuels/01_comptes-et-acces.md).
 
 ## Besoin
 
@@ -85,6 +85,7 @@ en attente ──accepter──► approuvé ──suspendre──► suspendu
 | **CPT-25** | Une action groupée porte sur 1 à 100 comptes. Chacun est traité séparément : un échec n'arrête pas les autres. | auto |
 | **CPT-26** | On cherche un compte par son nom, le début de son identifiant ou son statut. Son adresse e-mail n'est pas affichée. | auto, manuel |
 | **CPT-27** | Chaque changement est inscrit au journal, avec son auteur et sa date. Le journal ne contient aucune adresse e-mail. | auto, manuel |
+| **CPT-31** | Depuis l'administration, aucun changement de statut ni aucune suppression n'est possible sur un compte administrateur, quel que soit son statut. Son rôle doit d'abord être retiré en ligne de commande (`set-role`). Un administrateur peut toujours supprimer son propre compte, sauf le dernier. | auto, manuel |
 
 ### E-mails
 
@@ -108,6 +109,7 @@ en attente ──accepter──► approuvé ──suspendre──► suspendu
 | Adresse absente de la liste d'attente | 404 | `not_found` | CPT-20 |
 | Changement de statut impossible | 409 | `invalid_transition` | CPT-22 |
 | Action sur son propre compte | 409 | `own_account` | CPT-23 |
+| Action sur un autre compte administrateur | 409 | `admin_account` | CPT-31 |
 | Liste d'attente alors que les inscriptions sont ouvertes | 409 | `registration_open` | CPT-17 |
 | Prévenir la liste alors qu'elles sont fermées ou complètes | 409 | `registration_closed`, `registration_full` | CPT-19 |
 | Champ invalide | 422 | — | CPT-04, CPT-17 |
