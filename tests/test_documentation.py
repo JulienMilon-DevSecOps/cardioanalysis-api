@@ -59,7 +59,8 @@ def _error_codes() -> set[str]:
 
 def _settings() -> set[str]:
     config = (ROOT / "app" / "config.py").read_text(encoding="utf-8")
-    return set(re.findall(r'os\.getenv\(\s*"([A-Z][A-Z0-9_]+)"', config))
+    # os.getenv("X") and the true/false variables read by _flag("X")
+    return set(re.findall(r'(?:os\.getenv|_flag)\(\s*"([A-Z][A-Z0-9_]+)"', config))
 
 
 @pytest.mark.parametrize(("method", "path"), _routes())
@@ -77,6 +78,11 @@ def test_routes_are_found():
 def test_every_error_code_is_in_the_readme(code):
     """Each ``detail.code`` the code can answer is documented."""
     assert f"`{code}`" in README, f"{code} is not in README.md"
+
+
+def test_flag_settings_are_found():
+    """The search also sees the true/false variables."""
+    assert {"API_DOCS_ENABLED", "KEYCLOAK_ALLOW_INSECURE_HTTP"} <= _settings()
 
 
 def test_error_codes_are_found():
