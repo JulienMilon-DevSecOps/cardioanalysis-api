@@ -463,6 +463,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | GET    | `/v1/me/baseline` | approved + `readiness` | The personal norm the morning score is compared with (query `date`) |
 | GET    | `/v1/readiness/today` | approved + `readiness` | Readiness score of the day, its zone and its components (query `date`) |
 | GET    | `/v1/readiness?from=&to=&components=` | approved + `readiness` | Readiness scores over a period of 366 days at most |
+| GET    | `/v1/monitoring?from=&to=` | approved + `readiness.stability` | Stability of the week, day by day, over 366 days at most |
 
 **Personal norm** (rules `FOR` in [docs/specs/06](docs/specs/06_forme.md)):
 
@@ -499,6 +500,25 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Day without a measurement**: `200` with `score: null`; `last` holds the most recent measurement before.
 - **Components** are scores from 0 to 100 as well, not the measured quantities.
 - **History**: `{"protocol", "zones", "weights", "items"}`. `items` has one point per measured day, oldest first; `components` is `null` without `components=true`. `zones` gives the lowest score of each zone, for the bands of the chart. `from` and `to` are required → `422 invalid_period`, `422 period_too_long`.
+
+**Stability** — `GET /v1/monitoring?from=2026-12-01&to=2026-12-31`:
+
+```json
+{
+  "protocol": "resting", "min_count_7d": 3, "min_band_count": 6,
+  "items": [{
+    "date": "2026-12-20", "ln_rmssd": 3.95,
+    "mean_7d": 3.88, "cv_7d": 3.1, "count_7d": 6,
+    "band": {"low": 3.8, "mean": 3.86, "high": 3.92}, "cv_threshold": 4.4,
+    "state": "normal"
+  }]
+}
+```
+
+- **One point per measured day**, oldest first, for the primary protocol. `poor` measurements have none. Same rules for the period as the readiness history.
+- **`state`** places the 7-day mean against the usual range (`band`): `coping` above, `normal` inside, `maladaptation` below, `overreaching_risk` below with a variation over `cv_threshold`. These are codes, not a diagnosis: the site writes the text.
+- **Not enough measurements**: `state` is `null`, like the missing values. It takes `min_count_7d` measurements in the last 7 days and `min_band_count` in the 28 days before them: the 13th measurement when measuring every day.
+- **Its own feature**, `readiness.stability`, to be opened besides `readiness`.
 
 ### Administration
 
@@ -565,7 +585,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
 | Importing with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
 | File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; FIT activity with a sport | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
-| Measurements and readiness: `from` after `to`; readiness over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
+| Measurements, readiness and stability: `from` after `to`; readiness or stability over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |

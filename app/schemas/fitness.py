@@ -11,6 +11,8 @@ ReadinessZone = Literal[
     "excellent_recovery", "good_recovery", "normal", "light_fatigue", "high_fatigue"
 ]
 
+StabilityState = Literal["coping", "normal", "maladaptation", "overreaching_risk"]
+
 
 class BaselineResponse(BaseModel):
     """Personal norm: the reference the morning score is compared with.
@@ -103,3 +105,45 @@ class ReadinessHistory(BaseModel):
     zones: list[ReadinessZoneBound] = Field(description="From the best to the lowest")
     weights: ReadinessParts = Field(description="Weight of each component, sum 1")
     items: list[ReadinessHistoryPoint] = Field(description="Oldest first")
+
+
+class UsualBand(BaseModel):
+    """Usual range of the 7-day mean, from the 28 days before that week."""
+
+    low: float
+    mean: float
+    high: float
+
+
+class StabilityPoint(BaseModel):
+    """Stability on a measured day; ``null`` where measurements are missing."""
+
+    date: Date
+    ln_rmssd: float = Field(description="lnRMSSD of the day")
+    mean_7d: float | None = Field(description="Mean lnRMSSD of the last 7 days")
+    cv_7d: float | None = Field(
+        description="Coefficient of variation of lnRMSSD over the last 7 days, %"
+    )
+    count_7d: int = Field(description="Measured days in the last 7 days")
+    band: UsualBand | None = Field(description="Usual range of `mean_7d`")
+    cv_threshold: float | None = Field(
+        description="Above it, `cv_7d` is higher than usual"
+    )
+    state: StabilityState | None = Field(
+        description="`mean_7d` above (`coping`), inside (`normal`) or below the "
+        "band (`maladaptation`, `overreaching_risk` with a high `cv_7d`); a code, "
+        "never a diagnosis"
+    )
+
+
+class StabilityResponse(BaseModel):
+    """Stability over a period, one point per measured day."""
+
+    protocol: Literal["resting", "orthostatic"] = Field(
+        description="Primary protocol of the profile (lying phase for orthostatic)"
+    )
+    min_count_7d: int = Field(description="Measured days needed for `mean_7d`")
+    min_band_count: int = Field(description="Measured days needed for `band`")
+    items: list[StabilityPoint] = Field(
+        description="Oldest first, poor-quality measurements left out"
+    )

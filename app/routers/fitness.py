@@ -1,6 +1,6 @@
-"""Fitness (« Forme ») page: personal norm and readiness scores.
+"""Fitness (« Forme ») page: personal norm, readiness scores and stability.
 
-Feature ``readiness``. The user comes from the token only; the rules are in
+Features ``readiness`` and ``readiness.stability``. The user comes from the token only; the rules are in
 ``app/services/fitness.py``.
 """
 
@@ -21,24 +21,30 @@ from app.schemas.fitness import (
     ReadinessPoint,
     ReadinessToday,
     ReadinessZoneBound,
+    StabilityPoint,
+    StabilityResponse,
+    UsualBand,
 )
 from app.services.accounts import Account
 from app.services.db import get_repository
 from app.services.fitness import (
     BASELINE_DAYS,
     MIN_BASELINE_MEASURES,
+    MIN_MEASURES,
     READINESS_WEIGHTS,
     ZONES,
     DayReadiness,
     personal_norm,
     readiness_history,
     readiness_of_day,
+    stability,
 )
 from app.services.measurements import is_future
 
 router = APIRouter(tags=["fitness"])
 
 _readiness = require_feature("readiness")
+_stability = require_feature("readiness.stability")
 
 # A leap year; also bounds the components computed by one request
 MAX_PERIOD_DAYS = 366
@@ -69,6 +75,13 @@ def _user_day(day: Date | None) -> Date:
     if is_future(day):
         raise _refusal("future_date", "The date is in the future")
     return day
+
+
+def _check_period(first: Date, last: Date) -> None:
+    if first > last:
+        raise _refusal("invalid_period", "from is after to")
+    if (last - first).days + 1 > MAX_PERIOD_DAYS:
+        raise _refusal("period_too_long", f"{MAX_PERIOD_DAYS} days at most")
 
 
 def _point(found: DayReadiness) -> dict:
@@ -172,10 +185,7 @@ def get_readiness_history(
     Refusals: 422 ``invalid_period`` when ``from`` is after ``to``,
     ``period_too_long`` over 366 days.
     """
-    if first > last:
-        raise _refusal("invalid_period", "from is after to")
-    if (last - first).days + 1 > MAX_PERIOD_DAYS:
-        raise _refusal("period_too_long", f"{MAX_PERIOD_DAYS} days at most")
+    _check_period(first, last)
     try:
         with get_repository() as repo:
             protocol, found = readiness_history(
@@ -190,5 +200,50 @@ def get_readiness_history(
         items=[
             ReadinessHistoryPoint(**_point(item), components=_parts(item))
             for item in found
+        ],
+    )
+
+
+@router.get("/monitoring")
+def get_monitoring(
+    account: Annotated[Account, Depends(_stability)],
+    first: Annotated[Date, Query(alias="from")],
+    last: Annotated[Date, Query(alias="to")],
+) -> StabilityResponse:
+    """Return the stability of lnRMSSD from ``from`` to ``to``, both included.
+
+    One point per measured day of the primary protocol, oldest first: mean and
+    variation over 7 days, usual range, and state. ``state`` is ``null`` while
+    measurements are missing: ``min_count_7d`` over the last 7 days,
+    ``min_band_count`` over the 28 days before them.
+
+    Refusals: 422 ``invalid_period`` when ``from`` is after ``to``,
+    ``period_too_long`` over 366 days.
+    """
+    _check_period(first, last)
+    try:
+        with get_repository() as repo:
+            protocol, found = stability(repo, account.user_id, first, last)
+    except psycopg2.OperationalError as exc:
+        raise _unavailable() from exc
+    return StabilityResponse(
+        protocol=protocol,
+        min_count_7d=MIN_MEASURES,
+        min_band_count=MIN_BASELINE_MEASURES,
+        items=[
+            StabilityPoint(
+                date=point.date,
+                ln_rmssd=point.ln_rmssd,
+                mean_7d=finite(point.mean_7d),
+                cv_7d=finite(point.cv_7d),
+                count_7d=point.n_7d,
+                band=point.band
+                and UsualBand(
+                    low=point.band.low, mean=point.band.mean, high=point.band.high
+                ),
+                cv_threshold=finite(point.cv_threshold),
+                state=point.state,
+            )
+            for point in found
         ],
     )

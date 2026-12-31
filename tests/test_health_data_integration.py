@@ -26,7 +26,12 @@ from cardiolab.signals.rr import RRSeries
 
 from app.routers.measurement_views import summary
 from app.services import db
-from app.services.fitness import personal_norm, readiness_history, readiness_of_day
+from app.services.fitness import (
+    personal_norm,
+    readiness_history,
+    readiness_of_day,
+    stability,
+)
 from app.services.measurements import (
     MeasurementExistsError,
     analyse_recording,
@@ -434,6 +439,25 @@ def test_readiness_follows_imports_and_deletions(
     _, deleted, last = readiness_of_day(repo, user_id, days[1])
     assert (deleted.score, last.day) == (None, days[0])
     assert [p.day for p in read(other)[1]] == [days[0]]
+
+
+@pytest.mark.parametrize("protocol", ["resting", "orthostatic"])
+def test_stability_reads_only_its_owner(repo: HRVRepository, protocol: str) -> None:
+    """GET /v1/monitoring on real tables: a state for one, a lone point for the other."""
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(13)]
+    for user in (user_id, other):
+        save_profile(repo, user, ProfileValues(primary_protocol=protocol))
+    for i, day in enumerate(days):
+        _import(repo, user_id, day, seed=i, protocol=protocol)
+    _import(repo, other, days[-1], seed=99, protocol=protocol)
+
+    found, mine = stability(repo, user_id, days[1], days[-1])
+    _, theirs = stability(repo, other, days[0], days[-1])
+
+    assert (found, [p.date for p in mine]) == (protocol, [str(d) for d in days[1:]])
+    assert [p.state is None for p in mine] == [True] * 11 + [False]
+    assert [(p.n_7d, p.state) for p in theirs] == [(1, None)]
 
 
 def test_user_lock_makes_the_second_request_wait() -> None:

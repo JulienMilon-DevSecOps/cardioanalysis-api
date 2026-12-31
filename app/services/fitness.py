@@ -1,4 +1,4 @@
-"""Fitness (« Forme ») page: the personal norm and the readiness scores.
+"""Fitness (« Forme ») page: personal norm, readiness scores and stability.
 
 The norm covers the same measurements as the reference of the morning score:
 those of the 28 days before a given day, this day excluded, for the primary
@@ -22,7 +22,10 @@ from cardiolab.analytics.baseline import Baseline
 from cardiolab.analytics.monitoring import (
     BASELINE_DAYS,
     MIN_BASELINE_MEASURES,
+    MIN_MEASURES,
+    MonitoringPoint,
     daily_ln_rmssd,
+    monitoring_series,
 )
 from cardiolab.analytics.scoring import (
     LOWEST_READINESS_ZONE,
@@ -41,11 +44,13 @@ from app.services.measurements import ORTHOSTATIC, RESTING
 __all__ = [
     "BASELINE_DAYS",
     "MIN_BASELINE_MEASURES",
+    "MIN_MEASURES",
     "READINESS_WEIGHTS",
     "ZONES",
     "DayReadiness",
     "PersonalNorm",
     "personal_norm",
+    "stability",
     "readiness_history",
     "readiness_of_day",
 ]
@@ -238,4 +243,22 @@ def readiness_history(
         _describe(sessions, session, components=components, oldest=oldest)
         for session in sessions
         if first <= session.day <= last
+    ]
+
+
+def stability(
+    repo: HRVRepository, user_id: str, first: date, last: date
+) -> tuple[str, list[MonitoringPoint]]:
+    """Return the primary protocol and its monitoring points, both ends included.
+
+    cardiolab computes the series over the full history, so that the first days
+    of the period are compared with those before. ``poor`` measurements have no
+    point: cardiolab leaves them out.
+    """
+    protocol = primary_protocol(repo, user_id)
+    history = [session.features for session in _sessions(repo, user_id, protocol)]
+    return protocol, [
+        point
+        for point in monitoring_series(Baseline(history=history))
+        if first <= _day(point.date) <= last
     ]
