@@ -80,6 +80,10 @@ appel -X PATCH $API/v1/me -H "$CT" -d '{"display_name":"Encore"}'      # CPT-02 
 agir reactivate                              # CPT-22 : 200, approved
 appel_admin -X POST $API/v1/admin/accounts/$ADMIN_ID/suspend           # CPT-23 : 409 own_account
 appel_admin -X DELETE $API/v1/admin/accounts/$ADMIN_ID                 # CPT-23 : 409 own_account
+uv run python -m app.accounts set-role "$TEST_ID" admin > /dev/null
+agir suspend                                 # CPT-31 : 409 admin_account, toujours approved
+appel_admin -X DELETE $API/v1/admin/accounts/$TEST_ID                  # CPT-31 : 409 admin_account, rien d'effacé
+uv run python -m app.accounts set-role "$TEST_ID" user > /dev/null
 appel_admin "$API/v1/admin/accounts?q=${TEST_ID:0:8}"   # CPT-26 : un compte, sans adresse e-mail
 appel_admin "$API/v1/admin/audit?limit=20" | grep -o '"action":"[a-z_.]*"' | sort | uniq -c   # CPT-27 : account.*, registration.update, waitlist.*
 appel_admin "$API/v1/admin/audit?limit=20" | grep -c '@'               # CPT-27 : 0

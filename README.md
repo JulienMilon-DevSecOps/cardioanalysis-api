@@ -463,7 +463,7 @@ These routes are reserved to **approved** accounts whose `accounts.role` is `adm
 | GET    | `/v1/admin/accounts/{user_id}` | One account, with who last changed its status and its answers to the beta survey (`beta_survey`, or `null`) |
 | POST   | `/v1/admin/accounts/{user_id}/approve` · `/reject` · `/suspend` · `/reactivate` | Change the status. `/reject` and `/suspend` also end the user's Keycloak sessions (`sessions_revoked`) |
 | POST   | `/v1/admin/accounts/bulk` | `{"ids": [...], "action": "approve"}` with 1–100 ids. Each account is processed independently, with one result per id |
-| DELETE | `/v1/admin/accounts/{user_id}` | Delete an account, its data and its login → `204`. `404` if nothing exists for this id; on one's own account → `409 own_account` |
+| DELETE | `/v1/admin/accounts/{user_id}` | Delete an account, its data and its login → `204`. `404` if nothing exists for this id; on one's own account → `409 own_account`; on another administrator → `409 admin_account`, nothing deleted |
 | GET    | `/v1/admin/features` | Every feature, with its state, label, `requires`, `locked` and per-account overrides |
 | PUT    | `/v1/admin/features/{key}` | Set the state: `{"state": "off" \| "admin" \| "beta" \| "all"}`. It applies from the next request |
 | PUT    | `/v1/admin/features/{key}/overrides/{user_id}` | `{"enabled": true \| false}`: open or close a feature for one account |
@@ -475,7 +475,7 @@ These routes are reserved to **approved** accounts whose `accounts.role` is `adm
 | POST   | `/v1/admin/waitlist/notify` | Only while registration is open: e-mail every address, then delete it → `202 {"queued": n}`. Closed or full → `409 registration_closed` / `registration_full`; no SMTP → `503 mailer_unavailable` |
 | GET    | `/v1/admin/audit?action=&limit=&offset=` | The journal, newest first (`account.*`, `feature.*`, `registration.update`, `waitlist.*`) |
 
-Allowed status transitions are below. Anything else answers `409 invalid_transition`. An administrator cannot change their own status (`409 own_account`).
+Allowed status transitions are below. Anything else answers `409 invalid_transition`. An administrator cannot change their own status (`409 own_account`), nor the status of another administrator (`409 admin_account`, whatever its status): the role is removed first, with `set-role`, from the command line.
 
 ```
 pending ──approve──► approved ──suspend──► suspended
@@ -510,7 +510,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Writing health data without one of the required agreements | 403 | `consent_required` (+ `consent_type`) |
 | Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found`, `not_found` (waiting list) |
 | Measurement that does not exist, or of another user; measurement without stored RR intervals (chart series) | 404 | `measurement_not_found`, `raw_data_missing` |
-| Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
+| Status change not allowed, on one's own account, or on another administrator | 409 | `invalid_transition` (+ `current_status`), `own_account`, `admin_account` |
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
 | Uploaded file over `IMPORT_MAX_SIZE_MB`, or FIT file over 1 MB | 413 | `file_too_large` (+ `max_size_mb`) |
 | Request body over 64 KB, outside `/v1/imports` | 413 | `request_too_large` (+ `max_size_kb`) |

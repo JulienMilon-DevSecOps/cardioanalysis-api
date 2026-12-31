@@ -21,6 +21,7 @@ from app.services.accounts import (
     AccountRepository,
     AccountRole,
     AccountStatus,
+    AdminAccountError,
     InvalidTransitionError,
     LastAdminError,
     OwnAccountError,
@@ -487,3 +488,34 @@ def test_admin_can_go_when_another_remains(repo: AccountRepository) -> None:
     assert repo.is_last_admin(first) is False
     assert repo.delete(first, actor_id=first) is True
     assert repo.is_last_admin(second) is True
+
+
+def test_administrator_is_protected_until_the_role_is_removed(
+    repo: AccountRepository, journal: AuditRepository
+) -> None:
+    """CPT-31: no status change on another administrator, then allowed as a user."""
+    admin, other = str(uuid.uuid4()), str(uuid.uuid4())
+    for user in (admin, other):
+        repo.create(
+            user, "Admin", status=AccountStatus.APPROVED, role=AccountRole.ADMIN
+        )
+
+    with pytest.raises(AdminAccountError):
+        repo.change_status(other, AccountAction.SUSPEND, actor_id=admin)
+    assert repo.get(other).status == AccountStatus.APPROVED
+    assert journal.list_entries(action="account.suspend") == ([], 0)
+
+    repo.set_role(other, AccountRole.USER)
+    repo.change_status(other, AccountAction.SUSPEND, actor_id=admin)
+    assert repo.get(other).status == AccountStatus.SUSPENDED
+
+
+def test_is_admin(repo: AccountRepository) -> None:
+    """True for an administrator only; a user without account is not one."""
+    admin, user = str(uuid.uuid4()), str(uuid.uuid4())
+    repo.create(admin, "Admin", status=AccountStatus.SUSPENDED, role=AccountRole.ADMIN)
+    repo.create(user, "User")
+
+    assert repo.is_admin(admin) is True
+    assert repo.is_admin(user) is False
+    assert repo.is_admin(str(uuid.uuid4())) is False

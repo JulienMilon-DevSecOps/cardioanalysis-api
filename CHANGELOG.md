@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — Administrator accounts
+
+* No status change and no deletion from the administration on another
+  administrator account, whatever its status: `409 admin_account`
+  (`approve`, `reject`, `suspend`, `reactivate`, bulk actions and
+  `DELETE /v1/admin/accounts/{user_id}`, checked before anything is erased).
+  The role is removed first, from the command line (`set-role`), so a stolen
+  administrator session cannot lock out or erase the other administrators.
+  `DELETE /v1/me` is unchanged (#69).
+
 ### Changed — CI
 
 * Shared pipeline 1.1.1 (`python-fastapi@1.1.1`): the jobs common to all languages (secret

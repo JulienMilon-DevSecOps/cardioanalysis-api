@@ -92,6 +92,14 @@ class OwnAccountError(Exception):
     """An administrator tried to change the status of their own account."""
 
 
+class AdminAccountError(Exception):
+    """An administrator tried to change or delete another administrator's account.
+
+    The role is removed first, from the command line (``set-role``): a stolen
+    administrator session cannot lock out or erase the other administrators.
+    """
+
+
 class LastAdminError(Exception):
     """Deleting this account would leave no approved administrator."""
 
@@ -127,17 +135,35 @@ class Account:
 
 
 def next_status(
-    action: AccountAction, current: AccountStatus, *, user_id: str, actor_id: str
+    action: AccountAction,
+    current: AccountStatus,
+    *,
+    role: AccountRole,
+    user_id: str,
+    actor_id: str,
 ) -> AccountStatus:
     """Return the status an action leads to, after checking it is allowed.
 
+    The checks run in this order: own account, administrator account, then
+    the transition itself.
+
+    Args:
+        action: The administrator's action.
+        current: Current status of the target account.
+        role: Current role of the target account.
+        user_id: Target account.
+        actor_id: The administrator who acts.
+
     Raises:
         OwnAccountError: the administrator targets their own account.
+        AdminAccountError: the target is an administrator, whatever its status.
         InvalidTransitionError: the action does not apply to ``current``.
 
     """
     if user_id == actor_id:
         raise OwnAccountError(user_id)
+    if role == AccountRole.ADMIN:
+        raise AdminAccountError(user_id)
     allowed_from, target = TRANSITIONS[action]
     if current not in allowed_from:
         raise InvalidTransitionError(action, current)
@@ -420,14 +446,18 @@ class AccountRepository:
         Raises:
             AccountNotFoundError: the user has no account.
             OwnAccountError: the administrator targets their own account.
+            AdminAccountError: the target is an administrator.
             InvalidTransitionError: the action does not apply to its status.
+
+        The role is read in the same locked row as the status, so that a role
+        change made at the same moment cannot bypass the administrator check.
 
         """
         try:
             with self._conn.cursor() as cur:
                 cur.execute(
                     sql.SQL(
-                        "SELECT status FROM {} WHERE user_id = %s FOR UPDATE"
+                        "SELECT status, role FROM {} WHERE user_id = %s FOR UPDATE"
                     ).format(self._table),
                     (user_id,),
                 )
@@ -436,7 +466,11 @@ class AccountRepository:
                     raise AccountNotFoundError(user_id)
                 current = AccountStatus(row[0])
                 target = next_status(
-                    action, current, user_id=user_id, actor_id=actor_id
+                    action,
+                    current,
+                    role=AccountRole(row[1]),
+                    user_id=user_id,
+                    actor_id=actor_id,
                 )
                 cur.execute(
                     sql.SQL(
@@ -468,6 +502,20 @@ class AccountRepository:
             (str(AccountRole.ADMIN), str(AccountStatus.APPROVED)),
         )
         return [str(row[0]) for row in cur.fetchall()]
+
+    def is_admin(self, user_id: str) -> bool:
+        """Tell whether ``user_id`` has an account with the administrator role.
+
+        A user without an account (a Keycloak user only) is not an administrator.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("SELECT role FROM {} WHERE user_id = %s").format(self._table),
+                (user_id,),
+            )
+            row = cur.fetchone()
+        self._conn.commit()
+        return row is not None and AccountRole(row[0]) == AccountRole.ADMIN
 
     def is_last_admin(self, user_id: str) -> bool:
         """Tell whether ``user_id`` is the only approved administrator."""

@@ -18,6 +18,7 @@ from app.services.accounts import (
     AccountAction,
     AccountRole,
     AccountStatus,
+    AdminAccountError,
     InvalidTransitionError,
     OwnAccountError,
     escape_like,
@@ -33,6 +34,7 @@ from tests.fakes import (
 from tests.tokens import auth_headers
 
 S = AccountStatus
+USER = AccountRole.USER
 
 
 def _headers(sub: str) -> dict[str, str]:
@@ -55,7 +57,10 @@ class TestTransitionRules:
         self, action: AccountAction, current: AccountStatus, expected: AccountStatus
     ) -> None:
         """Each action leads from its only starting status to its target."""
-        assert next_status(action, current, user_id="a", actor_id="b") == expected
+        assert (
+            next_status(action, current, role=USER, user_id="a", actor_id="b")
+            == expected
+        )
 
     @pytest.mark.parametrize(
         ("action", "current"),
@@ -77,13 +82,37 @@ class TestTransitionRules:
     ) -> None:
         """The 12 other (action, status) pairs raise InvalidTransitionError."""
         with pytest.raises(InvalidTransitionError) as raised:
-            next_status(action, current, user_id="a", actor_id="b")
+            next_status(action, current, role=USER, user_id="a", actor_id="b")
         assert raised.value.current == current
 
     def test_own_account_is_refused_before_the_transition(self) -> None:
         """An administrator cannot act on their own account, whatever the action."""
         with pytest.raises(OwnAccountError):
-            next_status(AccountAction.APPROVE, S.PENDING, user_id="a", actor_id="a")
+            next_status(
+                AccountAction.APPROVE, S.PENDING, role=USER, user_id="a", actor_id="a"
+            )
+
+    @pytest.mark.parametrize("action", list(AccountAction))
+    @pytest.mark.parametrize("current", list(AccountStatus))
+    def test_administrator_account_is_refused(
+        self, action: AccountAction, current: AccountStatus
+    ) -> None:
+        """CPT-31: no action on an administrator, whatever its status."""
+        with pytest.raises(AdminAccountError):
+            next_status(
+                action, current, role=AccountRole.ADMIN, user_id="a", actor_id="b"
+            )
+
+    def test_own_account_comes_before_administrator_account(self) -> None:
+        """On their own account, the administrator gets own_account."""
+        with pytest.raises(OwnAccountError):
+            next_status(
+                AccountAction.SUSPEND,
+                S.APPROVED,
+                role=AccountRole.ADMIN,
+                user_id="a",
+                actor_id="a",
+            )
 
     def test_escape_like(self) -> None:
         """Search wildcards typed by the admin are matched literally."""
@@ -417,6 +446,50 @@ class TestStatusActions:
         assert response.json()["detail"]["code"] == "own_account"
         assert store.get(admin).status == S.APPROVED
 
+    @pytest.mark.parametrize(
+        ("action", "current"),
+        [
+            ("approve", S.PENDING),
+            ("reject", S.PENDING),
+            ("suspend", S.APPROVED),
+            ("reactivate", S.SUSPENDED),
+        ],
+    )
+    def test_other_administrator_is_refused(
+        self,
+        client: TestClient,
+        store: FakeAccountRepository,
+        journal: FakeAuditRepository,
+        admin: str,
+        action: str,
+        current: AccountStatus,
+    ) -> None:
+        """CPT-31: 409 admin_account, status unchanged, nothing journaled."""
+        other = _add(store, current, role=AccountRole.ADMIN)
+
+        response = client.post(
+            f"/v1/admin/accounts/{other}/{action}", headers=_headers(admin)
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert response.json()["detail"]["code"] == "admin_account"
+        assert store.get(other).status == current
+        assert journal.entries == []
+
+    def test_former_administrator_can_be_suspended(
+        self, client: TestClient, store: FakeAccountRepository, admin: str
+    ) -> None:
+        """Once the role is removed (command line), the suspension goes through."""
+        other = _add(store, S.APPROVED, role=AccountRole.ADMIN)
+        store.set_role(other, AccountRole.USER)
+
+        response = client.post(
+            f"/v1/admin/accounts/{other}/suspend", headers=_headers(admin)
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert store.get(other).status == S.SUSPENDED
+
     def test_unknown_account(
         self, client: TestClient, store: FakeAccountRepository, admin: str
     ) -> None:
@@ -476,6 +549,27 @@ class TestBulkAction:
             (admin, False, None, "own_account"),
         ]
         assert store.get(pending).status == S.APPROVED
+
+    def test_administrator_in_a_bulk_action(
+        self, client: TestClient, store: FakeAccountRepository, admin: str
+    ) -> None:
+        """CPT-31 and CPT-25: the administrator is refused, the others go through."""
+        first = _add(store, S.APPROVED)
+        other_admin = _add(store, S.APPROVED, role=AccountRole.ADMIN)
+        last = _add(store, S.APPROVED)
+
+        results = client.post(
+            "/v1/admin/accounts/bulk",
+            headers=_headers(admin),
+            json={"ids": [first, other_admin, last], "action": "suspend"},
+        ).json()["results"]
+
+        assert [(r["user_id"], r["ok"], r["code"]) for r in results] == [
+            (first, True, None),
+            (other_admin, False, "admin_account"),
+            (last, True, None),
+        ]
+        assert store.get(other_admin).status == S.APPROVED
 
     def test_duplicate_ids_are_processed_once(
         self, client: TestClient, store: FakeAccountRepository, admin: str

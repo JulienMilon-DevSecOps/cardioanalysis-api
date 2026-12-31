@@ -234,6 +234,14 @@ class TestDeleteMe:
         assert response.status_code == status.HTTP_204_NO_CONTENT
         assert world.gone(user)
 
+    def test_admin_deletes_own_account(self, client: TestClient, world: World) -> None:
+        """CPT-31 leaves DELETE /v1/me alone: another administrator remains."""
+        world.user(role=AccountRole.ADMIN)
+        admin = world.user(role=AccountRole.ADMIN)
+        response = client.delete("/v1/me", headers=_headers(admin))
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        assert world.gone(admin)
+
     def test_last_admin_is_refused(self, client: TestClient, world: World) -> None:
         """409 last_admin, and the account stays."""
         admin = world.user(role=AccountRole.ADMIN)
@@ -339,13 +347,33 @@ class TestAdminDelete:
         assert response.json()["detail"]["code"] == "own_account"
         assert world.calls == []
 
-    def test_another_admin_can_be_deleted(
+    @pytest.mark.parametrize(
+        "other_status", [AccountStatus.APPROVED, AccountStatus.SUSPENDED]
+    )
+    def test_another_admin_is_refused(
+        self,
+        client: TestClient,
+        world: World,
+        admin: str,
+        other_status: AccountStatus,
+    ) -> None:
+        """CPT-31: 409 admin_account before any erasure, whatever its status."""
+        other = world.user(other_status, role=AccountRole.ADMIN)
+        response = client.delete(f"/v1/admin/accounts/{other}", headers=_headers(admin))
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert response.json()["detail"]["code"] == "admin_account"
+        assert world.calls == []
+        assert other in world.accounts.accounts
+
+    def test_former_admin_can_be_deleted(
         self, client: TestClient, world: World, admin: str
     ) -> None:
-        """Another administrator can be erased (one remains)."""
+        """Once the role is removed (command line), the erasure goes through."""
         other = world.user(role=AccountRole.ADMIN)
+        world.accounts.set_role(other, AccountRole.USER)
         response = client.delete(f"/v1/admin/accounts/{other}", headers=_headers(admin))
         assert response.status_code == status.HTTP_204_NO_CONTENT
+        assert world.gone(other)
 
     def test_reserved_to_administrators(self, client: TestClient, world: World) -> None:
         """A user without the admin role gets 403 admin_only."""

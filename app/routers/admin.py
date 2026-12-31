@@ -2,7 +2,9 @@
 
 Every route depends on ``require_admin``. Status changes are checked and
 journaled by the account service; this router only maps its errors to HTTP:
-404 ``account_not_found``, 409 ``invalid_transition`` / ``own_account``.
+404 ``account_not_found``, 409 ``own_account`` / ``admin_account`` /
+``invalid_transition``. No status change and no deletion is possible on an
+administrator account: its role is removed first, from the command line.
 
 Suspending or rejecting also ends the user's Keycloak sessions. If Keycloak
 fails, the status change is kept (the API checks the status on every request)
@@ -50,6 +52,7 @@ from app.services.accounts import (
     AccountNotFoundError,
     AccountRepository,
     AccountStatus,
+    AdminAccountError,
     InvalidTransitionError,
     OwnAccountError,
 )
@@ -176,6 +179,12 @@ def _change_status(
             status.HTTP_409_CONFLICT,
             "own_account",
             "Administrators cannot change their own status",
+        ) from exc
+    except AdminAccountError as exc:
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "admin_account",
+            "Remove the administrator role first, from the command line",
         ) from exc
     except InvalidTransitionError as exc:
         raise _error(
@@ -309,7 +318,8 @@ def delete_account(
 
     Also deletes a Keycloak user without account, and finishes an erasure
     whose Keycloak step had failed. 404 only when nothing at all was
-    found; 409 ``own_account``: use ``DELETE /v1/me``.
+    found; 409 ``own_account``: use ``DELETE /v1/me``; 409 ``admin_account``:
+    the target is an administrator, nothing is deleted.
     """
     target = str(user_id)
     if target == admin.user_id:
@@ -317,6 +327,12 @@ def delete_account(
             status.HTTP_409_CONFLICT,
             "own_account",
             "Administrators delete their own account with DELETE /v1/me",
+        )
+    if accounts.is_admin(target):
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "admin_account",
+            "Remove the administrator role first, from the command line",
         )
     report = erase(
         target,
@@ -358,6 +374,10 @@ def bulk_action(
         except OwnAccountError:
             results.append(
                 BulkActionResult(user_id=user_id, ok=False, code="own_account")
+            )
+        except AdminAccountError:
+            results.append(
+                BulkActionResult(user_id=user_id, ok=False, code="admin_account")
             )
         except InvalidTransitionError as exc:
             results.append(
