@@ -460,7 +460,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 
 | Method | Endpoint | Access | Description |
 |--------|----------|--------|-------------|
-| GET    | `/v1/me/baseline` | approved + `readiness` | The personal norm the morning score is compared with |
+| GET    | `/v1/me/baseline` | approved + `readiness` | The personal norm the morning score is compared with (query `date`) |
 
 **Personal norm** (rules `FOR` in [docs/specs/06](docs/specs/06_forme.md)):
 
@@ -468,15 +468,16 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 {
   "protocol": "resting",
   "mean_rmssd": 48.2, "std_rmssd": 6.1, "mean_ln_rmssd": 3.87, "mean_hr": 54.3,
-  "window": 7, "measurement_count": 7,
-  "first_date": "2026-12-10", "last_date": "2026-12-19",
+  "date": "2026-12-20", "window_days": 28, "min_measurements": 6, "measurement_count": 19,
+  "first_date": "2026-11-22", "last_date": "2026-12-19",
   "ready": true
 }
 ```
 
-- **Measurements, not days.** The norm is cardiolab's `Baseline` over the last `window` measurements (7, cardiolab's default) of the primary protocol of the profile, the lying phase for the orthostatic test, `poor` ones left out. After a break, `first_date` goes further back.
-- **Ready.** `ready` is `true` once `measurement_count` reaches `window`: from then on, the score compares with this norm. Without any measurement: `200` with `ready: false`, `measurement_count: 0` and `null` values. `std_rmssd` needs two measurements.
-- Values are not rounded. There is no parameter: a norm of another size would not be the score's.
+- **The reference of the score.** The measurements of the `window_days` days before `date`, this day excluded, for the primary protocol of the profile (the lying phase for the orthostatic test), `poor` ones left out. After a break longer than that, the norm is empty and the score goes back to 50.
+- **Ready.** `ready` is `true` from `min_measurements` on: the 7th measurement is the first with a personal score. Without any measurement: `200` with `ready: false`, `measurement_count: 0` and `null` values. `std_rmssd` needs two measurements.
+- **`date`** (query, optional) is the user's own day, sent by the site: the API does not know their time zone. Default: today in UTC. In the future → `422 future_date`.
+- Values are not rounded. The period cannot be chosen: another norm would not be the score's.
 
 ### Administration
 
