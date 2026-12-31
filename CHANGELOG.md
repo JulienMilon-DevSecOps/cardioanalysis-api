@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — Hardening before deployment
+
+* `API_DOCS_ENABLED`: `/docs`, `/redoc` and `/openapi.json` are **off by default**
+  (`404`); set `true` on the local machine. `app.openapi()` still works, for the
+  generation of the front's types.
+* `ALLOWED_HOSTS`: a `Host` header outside the list answers `400 invalid_host`;
+  `/health` is exempt for the Docker and Kubernetes probes. Empty (default): no
+  check; set it at every deployment.
+* `KEYCLOAK_ISSUER` must use `https`, except on `localhost`, `127.0.0.1` and `::1`:
+  otherwise the API refuses to start. `KEYCLOAK_ALLOW_INSECURE_HTTP=true` accepts it
+  with a warning, for a private network without HTTPS only.
+* bandit: `# nosec B310` on the Keycloak admin calls, whose scheme is checked (#54).
+
 ### Security — Administrator accounts
 
 * No status change and no deletion from the administration on another

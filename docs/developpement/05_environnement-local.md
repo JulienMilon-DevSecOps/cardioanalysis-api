@@ -12,7 +12,7 @@ uv run pytest -m "not integration and not keycloak"  # tests unitaires
 uv run uvicorn app.main:app --reload --port 8001     # Ctrl+C pour arrêter
 ```
 
-`http://localhost:8001/health` et `/docs` répondent. Les autres routes demandent une base et
+`http://localhost:8001/health` répond, et `/docs` aussi si `API_DOCS_ENABLED=true` est dans `.env` (c'est le cas de `.env.example` ; la valeur par défaut est `false`). Les autres routes demandent une base et
 Keycloak.
 
 ## Avec une base et Keycloak
