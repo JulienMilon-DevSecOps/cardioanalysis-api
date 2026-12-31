@@ -730,13 +730,16 @@ class FakeHRVRepository:
         """Replace the stored row."""
         self.profiles[user_id] = {"user_id": user_id, **fields}
 
-    def update_training_session(self, activity_id: str, **fields: object) -> bool:
-        """Change fields of a session."""
-        for sessions in self.sessions.values():
-            for session in sessions:
-                if session["activity_id"] == activity_id:
-                    session.update(fields)
-                    return True
+    def update_training_session(
+        self, user_id: str, activity_id: str, **fields: object
+    ) -> bool:
+        """Change fields of a session of ``user_id``, like cardiolab 0.16.0."""
+        if not user_id:
+            raise ValueError("user_id is required")
+        for session in self.sessions.get(user_id, []):
+            if session["activity_id"] == activity_id:
+                session.update(fields)
+                return True
         return False
 
     def save_raw_session(

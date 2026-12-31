@@ -26,6 +26,7 @@ from cardiolab.signals.rr import RRSeries
 
 from app.routers.measurement_views import summary
 from app.services import db
+from app.services.fitness import personal_norm
 from app.services.measurements import (
     MeasurementExistsError,
     analyse_recording,
@@ -382,6 +383,23 @@ def test_failed_import_leaves_nothing(
     repo._conn.rollback()  # what leaving the ``with`` block does on an error
 
     assert state() == before
+
+
+def test_personal_norm_reads_only_its_owner(repo: HRVRepository) -> None:
+    """GET /v1/me/baseline on real tables: each athlete sees their own norm."""
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    start = date(2026, 1, 1)
+    for i in range(9):
+        _import(repo, user_id, start + timedelta(days=2 * i), seed=i)
+    _import(repo, other, start, seed=500)
+
+    mine, theirs = personal_norm(repo, user_id), personal_norm(repo, other)
+
+    assert (mine.measurement_count, mine.window, mine.ready) == (7, 7, True)
+    assert mine.first_date == start + timedelta(days=4)
+    assert mine.last_date == start + timedelta(days=16)
+    assert (theirs.measurement_count, theirs.ready) == (1, False)
+    assert theirs.mean_rmssd != mine.mean_rmssd
 
 
 def test_user_lock_makes_the_second_request_wait() -> None:

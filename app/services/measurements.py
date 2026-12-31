@@ -311,4 +311,4 @@ def _update_training_loads(
             continue
         load = session_load("hrv", session["duration_min"], readiness=scores[day])
         if load != session["trimp"]:
-            repo.update_training_session(session["activity_id"], trimp=load)
+            repo.update_training_session(user_id, session["activity_id"], trimp=load)
