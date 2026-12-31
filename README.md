@@ -215,7 +215,7 @@ uv run python -m app.migrate              # apply them
 uv run uvicorn app.main:app --reload --port 8001
 ```
 
-- Interactive documentation: `http://localhost:8001/docs`. Use *Authorize* with a Keycloak access token.
+- Interactive documentation: `http://localhost:8001/docs`, with `API_DOCS_ENABLED=true` in `.env`. Use *Authorize* with a Keycloak access token.
 - Health check: `curl http://localhost:8001/health`.
 - To use another environment file: `ENV_FILE=.env.other uv run uvicorn app.main:app --port 8001`.
 
@@ -240,7 +240,8 @@ Settings are environment variables. They are read from `.env` at the project roo
 |----------|-------------|---------|
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Application database, accessed with the role that owns the application schema | `localhost`, `5432`… |
 | `DB_SCHEMA` | Application schema: the API tables and the migration tracking table | `cardioanalysis` |
-| `KEYCLOAK_ISSUER` | Realm URL, exactly as in the tokens' `iss` claim. Public keys are read from `{issuer}/protocol/openid-connect/certs`. If empty, protected routes answer `503` | `https://auth.example.com/realms/cardioanalysis` |
+| `KEYCLOAK_ISSUER` | Realm URL, exactly as in the tokens' `iss` claim. Public keys are read from `{issuer}/protocol/openid-connect/certs`. If empty, protected routes answer `503`. Must use `https`, except on `localhost`, `127.0.0.1` or `::1`: otherwise the API refuses to start | `https://auth.example.com/realms/cardioanalysis` |
+| `KEYCLOAK_ALLOW_INSECURE_HTTP` | `true`: accept a plain-`http` issuer on another machine, with a warning in the log at every start. Only for a private network without HTTPS yet; never in a test or production environment | `false` |
 | `KEYCLOAK_AUDIENCE` | Audience the access tokens must carry | `cardioanalysis-api` |
 | `KEYCLOAK_ADMIN_CLIENT_ID`, `KEYCLOAK_ADMIN_CLIENT_SECRET` | The API's service account (`client_credentials`, `manage-users` role only). The secret is never logged or returned. If it is empty, first calls, deletions and suspensions answer `503 auth_admin_unavailable` | `cardioanalysis-admin`, — |
 | `DB_HOST_TEST`, `DB_PORT_TEST`, `DB_NAME_TEST`, `DB_USER_TEST`, `DB_PASSWORD_TEST`, `DB_SCHEMA_TEST` | Database for the integration tests. Never point it at a real database | — |
@@ -251,6 +252,8 @@ Settings are environment variables. They are read from `.env` at the project roo
 | `MAIL_ADMIN_TO` | Recipient of the « new request » notification; empty → none | `admin@example.com` |
 | `APP_URL` | Public address of the site, for the links in the e-mails; empty → no link | `https://app.example.com` |
 | `CORS_ALLOWED_ORIGINS` | Web sites allowed to call the API from a browser: comma-separated origins, without a trailing slash (`http://localhost:5173` for a local Vite site). Empty → none. `*` or a malformed origin stops the start. Cookies are never accepted | `https://app.example.com` |
+| `ALLOWED_HOSTS` | Host names accepted in the `Host` header, comma-separated; `*.example.com` accepts its sub-domains. Another name → `400 invalid_host`. `/health` is exempt (Docker and Kubernetes probes call it by address). Empty → no check: set it at every deployment | `api.example.com` |
+| `API_DOCS_ENABLED` | `true`: publish `/docs`, `/redoc` and `/openapi.json`. Default `false`: the three answer `404` | `true` (local machine) |
 | `IMPORT_MAX_SIZE_MB` | Maximum size of an uploaded file, in MB; over it → `413 file_too_large` | `10` |
 | `PUBLIC_RATE_LIMIT_PER_MINUTE` | Calls per minute and per client address on `/v1/public/*`; over it → `429 rate_limited`. Behind a reverse proxy, see `FORWARDED_ALLOW_IPS` | `30` |
 | `FORWARDED_ALLOW_IPS` | Read by uvicorn, which the image starts with `--proxy-headers`: addresses of the reverse proxies whose `X-Forwarded-For` is trusted, comma-separated. Give the proxy's address only, never `*` (see [Behind a reverse proxy](#behind-a-reverse-proxy)) | `127.0.0.1,::1` |
@@ -278,7 +281,7 @@ uvicorn writes one line per request, with its time, method, route and status:
 
 ## API reference
 
-Business routes are under `/v1`. `/health` stays at the root. The full, always up-to-date contract is the OpenAPI documentation at `/docs`.
+Business routes are under `/v1`. `/health` stays at the root. The full, always up-to-date contract is the OpenAPI documentation at `/docs` (when `API_DOCS_ENABLED=true`).
 
 ### Current user
 
@@ -396,6 +399,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | Method | Endpoint | Access | Description |
 |--------|----------|--------|-------------|
 | GET    | `/v1/measurements` | approved | The user's measurements, most recent first (query `protocol`, `from`, `to`, `limit`, `offset`) |
+| GET    | `/v1/measurements/export.csv` | approved | The measurements of a protocol as a CSV file (query `protocol`, `from`, `to`) |
 | GET    | `/v1/measurements/{protocol}/{day}` | approved | One measurement with every computed value |
 | GET    | `/v1/measurements/{protocol}/{day}/series` | approved | The points of one chart (query `kind`, `phase`) |
 | DELETE | `/v1/measurements/{protocol}/{day}` | approved | Delete a measurement and its RR intervals → `204` |
@@ -429,6 +433,13 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Deletion.** Definitive, RR intervals included; the front asks for confirmation. The scores of the following days of the same protocol are recomputed, and so are the training loads built from them. The load of the deleted day is cleared (`trimp = null`) until a new measurement of that day is imported. Deleting again answers `404`.
 - **Not in the admin journal.** Imports and deletions by a user of their own data are not recorded in the audit journal: together, they would form the user's measurement history.
 
+**CSV export**: `GET /v1/measurements/export.csv?protocol=resting&from=&to=`, one file per protocol (`protocol` is required), one line per measurement, oldest first.
+
+- **Format.** Made for a French spreadsheet: `;` between the cells, decimal comma, UTF-8 with a byte order mark, dates as `YYYY-MM-DD`. In pandas: `read_csv(path, sep=";", decimal=",")`. Values are rounded to 4 decimals; a missing one is an empty cell.
+- **Columns.** `date`, `score`, `quality`, `artifact_pct`, `duration_sec`, `spectral_method`, then the 19 values of the detail with their unit (`rmssd_ms`, `mean_hr_bpm`, `hf_ms2`…; `hf_share` is `hf_pct`, from 0 to 1). For the orthostatic test, they are prefixed with `supine_` and `standing_`, after `standing_score`, `hr_rise_bpm`, the transition and the changes between the phases.
+- **No formula.** The file holds no free text; a text starting with `=`, `+`, `-`, `@`, a tab or a carriage return would get a leading apostrophe.
+- **Name.** `cardioanalysis-resting.csv` or `cardioanalysis-orthostatic.csv`, in `Content-Disposition`, which the site can read (CORS).
+
 **Chart series**: computed on demand from the stored RR intervals, nothing more is stored. The API returns points only; the site draws interactive charts and shows each point's exact values on hover.
 
 | `kind` | Points | Other fields |
@@ -453,6 +464,70 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Orthostatic test.** `phases` places the lying, transition and standing phases on the time axis. The spectrum and the cloud are those of one phase: `phase=supine` (default) or `standing`.
 - **Refusals.** `422 phase_not_available` for a phase on a resting measurement or a series over time; `404 raw_data_missing` for a measurement without stored RR intervals (older imports); `422 phases_not_detected` if the current cardiolab no longer finds the phases of a test.
 
+### Fitness
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| GET    | `/v1/me/baseline` | approved + `readiness` | The personal norm the morning score is compared with (query `date`) |
+| GET    | `/v1/readiness/today` | approved + `readiness` | Readiness score of the day, its zone and its components (query `date`) |
+| GET    | `/v1/readiness?from=&to=&components=` | approved + `readiness` | Readiness scores over a period of 366 days at most |
+| GET    | `/v1/monitoring?from=&to=` | approved + `readiness.stability` | Stability of the week, day by day, over 366 days at most |
+
+**Personal norm** (rules `FOR` in [docs/specs/06](docs/specs/06_forme.md)):
+
+```json
+{
+  "protocol": "resting",
+  "mean_rmssd": 48.2, "std_rmssd": 6.1, "mean_ln_rmssd": 3.87, "mean_hr": 54.3,
+  "date": "2026-12-20", "window_days": 28, "min_measurements": 6, "measurement_count": 19,
+  "first_date": "2026-11-22", "last_date": "2026-12-19",
+  "ready": true
+}
+```
+
+- **The reference of the score.** The measurements of the `window_days` days before `date`, this day excluded, for the primary protocol of the profile (the lying phase for the orthostatic test), `poor` ones left out. After a break longer than that, the norm is empty and the score goes back to 50.
+- **Ready.** `ready` is `true` from `min_measurements` on: the 7th measurement is the first with a personal score. Without any measurement: `200` with `ready: false`, `measurement_count: 0` and `null` values. `std_rmssd` needs two measurements.
+- **`date`** (query, optional) is the user's own day, sent by the site: the API does not know their time zone. Default: today in UTC. In the future → `422 future_date`.
+- Values are not rounded. The period cannot be chosen: another norm would not be the score's.
+
+**Readiness** — `GET /v1/readiness/today?date=2026-12-20`:
+
+```json
+{
+  "date": "2026-12-20", "score": 73.2, "zone": "excellent_recovery",
+  "quality": {"grade": "good", "artifact_pct": 0.8}, "personal": true,
+  "protocol": "resting",
+  "components": {"ln_rmssd": 73.0, "resting_hr": 69.4, "trend": 75.0, "dfa_alpha1": 80.0},
+  "weights": {"ln_rmssd": 0.45, "resting_hr": 0.25, "trend": 0.2, "dfa_alpha1": 0.1},
+  "last": null
+}
+```
+
+- **Stored scores**, those of the primary protocol, never recomputed on reading. `zone` is a code (`excellent_recovery`, `good_recovery`, `normal`, `light_fatigue`, `high_fatigue`): the site writes the label and the advice.
+- **`personal`** is `false` with fewer than 6 measurements in the 28 days before: the score is then 50 by default.
+- **Day without a measurement**: `200` with `score: null`; `last` holds the most recent measurement before.
+- **Components** are scores from 0 to 100 as well, not the measured quantities.
+- **History**: `{"protocol", "zones", "weights", "items"}`. `items` has one point per measured day, oldest first; `components` is `null` without `components=true`. `zones` gives the lowest score of each zone, for the bands of the chart. `from` and `to` are required → `422 invalid_period`, `422 period_too_long`.
+
+**Stability** — `GET /v1/monitoring?from=2026-12-01&to=2026-12-31`:
+
+```json
+{
+  "protocol": "resting", "min_count_7d": 3, "min_band_count": 6,
+  "items": [{
+    "date": "2026-12-20", "ln_rmssd": 3.95,
+    "mean_7d": 3.88, "cv_7d": 3.1, "count_7d": 6,
+    "band": {"low": 3.8, "mean": 3.86, "high": 3.92}, "cv_threshold": 4.4,
+    "state": "normal"
+  }]
+}
+```
+
+- **One point per measured day**, oldest first, for the primary protocol. `poor` measurements have none. Same rules for the period as the readiness history.
+- **`state`** places the 7-day mean against the usual range (`band`): `coping` above, `normal` inside, `maladaptation` below, `overreaching_risk` below with a variation over `cv_threshold`. These are codes, not a diagnosis: the site writes the text.
+- **Not enough measurements**: `state` is `null`, like the missing values. It takes `min_count_7d` measurements in the last 7 days and `min_band_count` in the 28 days before them: the 13th measurement when measuring every day.
+- **Its own feature**, `readiness.stability`, to be opened besides `readiness`.
+
 ### Administration
 
 These routes are reserved to **approved** accounts whose `accounts.role` is `admin`. No route returns health data: no measurement, score or HRV profile. Every change is recorded in the journal, in the same transaction as the change.
@@ -463,7 +538,7 @@ These routes are reserved to **approved** accounts whose `accounts.role` is `adm
 | GET    | `/v1/admin/accounts/{user_id}` | One account, with who last changed its status and its answers to the beta survey (`beta_survey`, or `null`) |
 | POST   | `/v1/admin/accounts/{user_id}/approve` · `/reject` · `/suspend` · `/reactivate` | Change the status. `/reject` and `/suspend` also end the user's Keycloak sessions (`sessions_revoked`) |
 | POST   | `/v1/admin/accounts/bulk` | `{"ids": [...], "action": "approve"}` with 1–100 ids. Each account is processed independently, with one result per id |
-| DELETE | `/v1/admin/accounts/{user_id}` | Delete an account, its data and its login → `204`. `404` if nothing exists for this id; on one's own account → `409 own_account` |
+| DELETE | `/v1/admin/accounts/{user_id}` | Delete an account, its data and its login → `204`. `404` if nothing exists for this id; on one's own account → `409 own_account`; on another administrator → `409 admin_account`, nothing deleted |
 | GET    | `/v1/admin/features` | Every feature, with its state, label, `requires`, `locked` and per-account overrides |
 | PUT    | `/v1/admin/features/{key}` | Set the state: `{"state": "off" \| "admin" \| "beta" \| "all"}`. It applies from the next request |
 | PUT    | `/v1/admin/features/{key}/overrides/{user_id}` | `{"enabled": true \| false}`: open or close a feature for one account |
@@ -475,7 +550,7 @@ These routes are reserved to **approved** accounts whose `accounts.role` is `adm
 | POST   | `/v1/admin/waitlist/notify` | Only while registration is open: e-mail every address, then delete it → `202 {"queued": n}`. Closed or full → `409 registration_closed` / `registration_full`; no SMTP → `503 mailer_unavailable` |
 | GET    | `/v1/admin/audit?action=&limit=&offset=` | The journal, newest first (`account.*`, `feature.*`, `registration.update`, `waitlist.*`) |
 
-Allowed status transitions are below. Anything else answers `409 invalid_transition`. An administrator cannot change their own status (`409 own_account`).
+Allowed status transitions are below. Anything else answers `409 invalid_transition`. An administrator cannot change their own status (`409 own_account`), nor the status of another administrator (`409 admin_account`, whatever its status): the role is removed first, with `set-role`, from the command line.
 
 ```
 pending ──approve──► approved ──suspend──► suspended
@@ -510,14 +585,15 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Writing health data without one of the required agreements | 403 | `consent_required` (+ `consent_type`) |
 | Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found`, `not_found` (waiting list) |
 | Measurement that does not exist, or of another user; measurement without stored RR intervals (chart series) | 404 | `measurement_not_found`, `raw_data_missing` |
-| Status change not allowed, or on one's own account | 409 | `invalid_transition` (+ `current_status`), `own_account` |
+| Status change not allowed, on one's own account, or on another administrator | 409 | `invalid_transition` (+ `current_status`), `own_account`, `admin_account` |
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
 | Uploaded file over `IMPORT_MAX_SIZE_MB`, or FIT file over 1 MB | 413 | `file_too_large` (+ `max_size_mb`) |
+| `Host` header not in `ALLOWED_HOSTS` | 400 | `invalid_host` |
 | Request body over 64 KB, outside `/v1/imports` | 413 | `request_too_large` (+ `max_size_kb`) |
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
 | Importing with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
 | File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; FIT activity with a sport | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
-| Measurements: `from` after `to`; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `phase_not_available` |
+| Measurements, readiness and stability: `from` after `to`; readiness or stability over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |
@@ -795,6 +871,14 @@ The limit of the public routes counts calls per client address. The image starts
 
 `tests/test_forwarded.py` checks this behaviour of uvicorn.
 
+At every deployment, also set:
+
+- `ALLOWED_HOSTS` to the public name of the API: a request for another name (an address, a
+  name pointed at the server by someone else) is refused with `400 invalid_host`;
+- `CORS_ALLOWED_ORIGINS` to the address of the web site;
+- `KEYCLOAK_ISSUER` in `https`; `KEYCLOAK_ALLOW_INSECURE_HTTP` stays unset;
+- `API_DOCS_ENABLED` unset, unless the documentation must be public.
+
 
 ## Roadmap
 
@@ -805,7 +889,7 @@ The limit of the public routes counts calls per client address. The image starts
 | v0.3.0  | ✅ **Accounts and beta**: `/v1` prefix and API migrations, move to Keycloak, accounts and statuses, administration and audit, account deletion, consents, feature flags, beta survey, e-mails, registration periods, waiting list |
 | v0.4.0  | ✅ **Profile and import**: sports profile, two-step import (preview, then import) of resting measurements and orthostatic tests from RR text, CSV and Garmin FIT files, `/measurements` (list, detail, deletion, chart series), CORS, logs without client address |
 | v0.4.1  | ✅ Fixes of the security campaign: validation errors without the value sent, limits on files and request bodies, security headers, image without pip |
-| v0.5.0  | **Fitness**: readiness (today and history), baseline, monitoring, CSV export |
+| v0.5.0  | ✅ **Fitness**: personal norm, readiness (today and history), stability, CSV export of the measurements; hardening before deployment |
 | v0.6.0  | **Training**: workouts, training load (ATL/CTL/TSB), calendar, sports reference |
 | v0.7.0  | **GDPR and beta**: personal data export, purge after 30 days, versioned legal texts and consent renewal, beta statistics — **beta opening** |
 | v0.8.0  | **Tests**: summaries, history and comparison for the cardiolab protocols (coherence, HRR, drift, VO2max...) |

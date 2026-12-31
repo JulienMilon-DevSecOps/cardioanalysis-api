@@ -31,6 +31,17 @@ except PackageNotFoundError:
 KEYCLOAK_ISSUER: str = os.getenv("KEYCLOAK_ISSUER", "").rstrip("/")
 KEYCLOAK_AUDIENCE: str = os.getenv("KEYCLOAK_AUDIENCE", "cardioanalysis-api")
 
+
+def _flag(name: str) -> bool:
+    """Read a true/false variable: ``true``, ``1`` or ``yes`` mean true."""
+    return os.getenv(name, "").strip().lower() in {"true", "1", "yes"}
+
+
+# L'issuer doit être en https, sauf sur la machine locale (app/auth/issuer.py).
+# true : http accepté quand même, avec un avertissement à chaque démarrage —
+# réseau privé sans HTTPS seulement, jamais en recette ni en production.
+KEYCLOAK_ALLOW_INSECURE_HTTP: bool = _flag("KEYCLOAK_ALLOW_INSECURE_HTTP")
+
 # Keycloak — API d'administration (app/services/keycloak_admin.py) : compte de
 # service du client ci-dessous, limité au droit manage-users (lire, supprimer,
 # déconnecter un utilisateur). Le secret n'est jamais journalisé ni renvoyé.
@@ -62,6 +73,15 @@ APP_URL: str = os.getenv("APP_URL", "").rstrip("/")
 # Sites web autorisés à appeler l'API depuis un navigateur (app/cors.py) :
 # adresses séparées par des virgules, sans « / » final. Vide → aucun.
 CORS_ALLOWED_ORIGINS: str = os.getenv("CORS_ALLOWED_ORIGINS", "")
+
+# Noms d'hôte acceptés dans l'en-tête Host (app/http_guard.py), séparés par
+# des virgules ; « *.exemple.fr » accepte les sous-domaines. Vide → aucun
+# contrôle (poste local) : à fixer à chaque déploiement. /health est exempté.
+ALLOWED_HOSTS: str = os.getenv("ALLOWED_HOSTS", "")
+
+# Documentation de l'API (/docs, /redoc, /openapi.json). false par défaut :
+# rien n'est publié tant qu'on ne le demande pas (true sur le poste local).
+API_DOCS_ENABLED: bool = _flag("API_DOCS_ENABLED")
 
 # Import de fichiers (app/uploads.py) : taille maximale d'un fichier, en Mo
 IMPORT_MAX_SIZE_MB: int = int(os.getenv("IMPORT_MAX_SIZE_MB", "10"))

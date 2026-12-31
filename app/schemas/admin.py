@@ -75,7 +75,7 @@ class BulkActionResult(BaseModel):
     """Outcome for one account of a bulk action.
 
     ``code`` (when ``ok`` is false): ``account_not_found``,
-    ``invalid_transition`` or ``own_account``.
+    ``invalid_transition``, ``own_account`` or ``admin_account``.
     """
 
     user_id: str

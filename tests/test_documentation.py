@@ -45,7 +45,7 @@ def _error_codes() -> set[str]:
     """``detail.code`` values the routes can answer."""
     patterns = (
         r'\b_error\(\s*(?:status\.\w+|\d+)\s*,\s*"([a-z][a-z_]+)"',  # routers
-        r'\b(?:_refused|forbidden)\(\s*"([a-z][a-z_]+)"',  # imports router, dependencies
+        r'\b(?:_refusal|_refused|forbidden)\(\s*"([a-z][a-z_]+)"',  # imports router, dependencies
         r'RefusedError\(\s*"([a-z][a-z_]+)"',  # import services
         r'"code":\s*"([a-z][a-z_]+)"',  # dependencies, handlers
     )
@@ -59,7 +59,8 @@ def _error_codes() -> set[str]:
 
 def _settings() -> set[str]:
     config = (ROOT / "app" / "config.py").read_text(encoding="utf-8")
-    return set(re.findall(r'os\.getenv\(\s*"([A-Z][A-Z0-9_]+)"', config))
+    # os.getenv("X") and the true/false variables read by _flag("X")
+    return set(re.findall(r'(?:os\.getenv|_flag)\(\s*"([A-Z][A-Z0-9_]+)"', config))
 
 
 @pytest.mark.parametrize(("method", "path"), _routes())
@@ -79,6 +80,11 @@ def test_every_error_code_is_in_the_readme(code):
     assert f"`{code}`" in README, f"{code} is not in README.md"
 
 
+def test_flag_settings_are_found():
+    """The search also sees the true/false variables."""
+    assert {"API_DOCS_ENABLED", "KEYCLOAK_ALLOW_INSECURE_HTTP"} <= _settings()
+
+
 def test_error_codes_are_found():
     """The search finds the codes of the routers and of the import."""
     codes = _error_codes()
@@ -88,6 +94,7 @@ def test_error_codes_are_found():
         "admin_only",
         "feature_disabled",
         "measurement_exists",
+        "period_too_long",
         "workout_not_supported",
     }
     assert expected <= codes

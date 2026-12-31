@@ -201,7 +201,13 @@ class FakeAccountRepository:
         account = self.accounts.get(user_id)
         if account is None:
             raise AccountNotFoundError(user_id)
-        target = next_status(action, account.status, user_id=user_id, actor_id=actor_id)
+        target = next_status(
+            action,
+            account.status,
+            role=account.role,
+            user_id=user_id,
+            actor_id=actor_id,
+        )
         updated = self._update(
             user_id,
             status=target,
@@ -237,6 +243,11 @@ class FakeAccountRepository:
             for a in self.accounts.values()
             if a.role is AccountRole.ADMIN and a.status is AccountStatus.APPROVED
         ]
+
+    def is_admin(self, user_id: str) -> bool:
+        """Tell whether ``user_id`` has an account with the administrator role."""
+        account = self.accounts.get(user_id)
+        return account is not None and account.role == AccountRole.ADMIN
 
     def is_last_admin(self, user_id: str) -> bool:
         """Tell whether ``user_id`` is the only approved administrator."""
@@ -719,13 +730,16 @@ class FakeHRVRepository:
         """Replace the stored row."""
         self.profiles[user_id] = {"user_id": user_id, **fields}
 
-    def update_training_session(self, activity_id: str, **fields: object) -> bool:
-        """Change fields of a session."""
-        for sessions in self.sessions.values():
-            for session in sessions:
-                if session["activity_id"] == activity_id:
-                    session.update(fields)
-                    return True
+    def update_training_session(
+        self, user_id: str, activity_id: str, **fields: object
+    ) -> bool:
+        """Change fields of a session of ``user_id``, like cardiolab 0.16.0."""
+        if not user_id:
+            raise ValueError("user_id is required")
+        for session in self.sessions.get(user_id, []):
+            if session["activity_id"] == activity_id:
+                session.update(fields)
+                return True
         return False
 
     def save_raw_session(

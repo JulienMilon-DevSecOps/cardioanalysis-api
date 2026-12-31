@@ -7,6 +7,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+**Upgrading from 0.4.1**: no migration and no reprocessing. cardiolab 0.16.0 is required
+(`uv sync`). Before starting:
+
+* `KEYCLOAK_ISSUER` must use `https` outside the local machine, otherwise the API does not
+  start; on a private network without HTTPS, set `KEYCLOAK_ALLOW_INSECURE_HTTP=true`;
+* `/docs` is closed unless `API_DOCS_ENABLED=true`;
+* set `ALLOWED_HOSTS` at every deployment;
+* open the features `readiness` and `readiness.stability`, `off` by default.
+
+### Added — Personal norm
+
+* `GET /v1/me/baseline` (feature `readiness`): the norm the morning score is compared
+  with — mean and standard deviation of RMSSD, mean lnRMSSD, mean heart rate, over the
+  28 days before `date`, as the score does, for the primary protocol (lying phase for the
+  orthostatic test), `poor` ones left out. `ready` from 6 measurements on: the 7th gets
+  the first personal score. Rules `FOR-01` to `FOR-09` in `docs/specs/06_forme.md`
+  (#11, #12).
+
+### Added — Readiness scores
+
+* `GET /v1/readiness/today`: the stored score of a day (query `date`), its zone, its
+  quality and its four components with their weights; without a measurement that day,
+  `score: null` and the last one before.
+* `GET /v1/readiness?from=&to=&components=`: one point per measured day, over 366 days
+  at most (`422 period_too_long`), with the bounds of the zones.
+* `personal` tells a personal score from a neutral 50, given while there are fewer than
+  6 measurements in the 28 days before. Rules `FOR-10` to `FOR-18` in
+  `docs/specs/06_forme.md` (#12).
+
+### Added — Stability
+
+* `GET /v1/monitoring?from=&to=` (feature `readiness.stability`): for each measured day,
+  mean and variation of lnRMSSD over 7 days, usual range and state, as computed by
+  cardiolab. `state` is `null` while measurements are missing. Rules `FOR-19` to `FOR-24`
+  in `docs/specs/06_forme.md` (#55).
+
+### Added — CSV export
+
+* `GET /v1/measurements/export.csv?protocol=&from=&to=`: every computed value, one file per
+  protocol, one line per measurement, in the format a French spreadsheet opens directly.
+  No cell can be read as a formula, and the file name identifies no one.
+* CORS: the site can read `Content-Disposition`. Rules `IMP-56` to `IMP-60` in
+  `docs/specs/05_import-et-mesures.md` (#56).
+
+### Changed — cardiolab 0.16.0
+
+* cardiolab 0.16.0 is required. It no longer installs matplotlib nor Pillow: the image is
+  lighter, and `.pip-audit-ignore` (Pillow, GHSA-rr9w-vmjp-9cg9) is removed.
+* Training loads are recomputed with `update_training_session(user_id, activity_id, …)`:
+  a session can only be changed for its owner (#11).
+
+### Security — Hardening before deployment
+
+* `API_DOCS_ENABLED`: `/docs`, `/redoc` and `/openapi.json` are **off by default**
+  (`404`); set `true` on the local machine. `app.openapi()` still works, for the
+  generation of the front's types.
+* `ALLOWED_HOSTS`: a `Host` header outside the list answers `400 invalid_host`;
+  `/health` is exempt for the Docker and Kubernetes probes. Empty (default): no
+  check; set it at every deployment.
+* `KEYCLOAK_ISSUER` must use `https`, except on `localhost`, `127.0.0.1` and `::1`:
+  otherwise the API refuses to start. `KEYCLOAK_ALLOW_INSECURE_HTTP=true` accepts it
+  with a warning, for a private network without HTTPS only.
+* bandit: `# nosec B310` on the Keycloak admin calls, whose scheme is checked (#54).
+
+### Security — Administrator accounts
+
+* No status change and no deletion from the administration on another
+  administrator account, whatever its status: `409 admin_account`
+  (`approve`, `reject`, `suspend`, `reactivate`, bulk actions and
+  `DELETE /v1/admin/accounts/{user_id}`, checked before anything is erased).
+  The role is removed first, from the command line (`set-role`), so a stolen
+  administrator session cannot lock out or erase the other administrators.
+  `DELETE /v1/me` is unchanged (#69).
+
+### Changed — CI
+
+* Shared pipeline 1.1.1 (`python-fastapi@1.1.1`): the jobs common to all languages (secret
+  detection, Dockerfile check, image build, scan and publication) now come from
+  `pipeline-commune-centralisee`. Same jobs, same inputs, no change in behaviour.
+
 ## [0.4.1] - 2026-12-22
 
 **Upgrading from 0.4.0**: no migration and no reprocessing. cardiolab 0.15.0 is required

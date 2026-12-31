@@ -1,4 +1,4 @@
-"""Recorded measurements: list, detail, chart series and deletion.
+"""Recorded measurements: list, CSV export, detail, chart series and deletion.
 
 Routes under ``/v1/measurements``.
 
@@ -14,6 +14,7 @@ import psycopg2
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.dependencies import get_db, require_status
+from app.routers.measurement_csv import measurements_csv
 from app.routers.measurement_views import (
     measurement_detail,
     series_response,
@@ -55,6 +56,14 @@ _UNAVAILABLE = HTTPException(
 )
 
 
+def _check_period(first: Date | None, last: Date | None) -> None:
+    if first and last and first > last:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "invalid_period", "message": "from is after to"},
+        )
+
+
 @router.get("")
 def list_my_measurements(
     account: Annotated[Account, Depends(_approved)],
@@ -72,11 +81,7 @@ def list_my_measurements(
 
     Refusals: 422 ``invalid_period`` when ``from`` is after ``to``.
     """
-    if first and last and first > last:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail={"code": "invalid_period", "message": "from is after to"},
-        )
+    _check_period(first, last)
     try:
         with get_repository() as repo:
             found = list_measurements(repo, account.user_id, protocol, first, last)
@@ -88,6 +93,41 @@ def list_my_measurements(
         total=len(found),
         limit=limit,
         offset=offset,
+    )
+
+
+@router.get(
+    "/export.csv",
+    response_class=Response,
+    responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}}},
+)
+def export_my_measurements(
+    account: Annotated[Account, Depends(_approved)],
+    protocol: MeasurementProtocol,
+    first: Annotated[Date | None, Query(alias="from")] = None,
+    last: Annotated[Date | None, Query(alias="to")] = None,
+) -> Response:
+    """Return the measurements of a protocol as a CSV file, oldest first.
+
+    Every computed value, one line per measurement; ``from`` and ``to`` are
+    included. ``;`` between the cells, decimal comma, UTF-8 with a byte order
+    mark: a French Excel opens it directly. Without any measurement, the file
+    only has its titles.
+
+    Refusals: 422 ``invalid_period`` when ``from`` is after ``to``.
+    """
+    _check_period(first, last)
+    try:
+        with get_repository() as repo:
+            found = list_measurements(repo, account.user_id, protocol, first, last)
+    except psycopg2.OperationalError as exc:
+        raise _UNAVAILABLE from exc
+    return Response(
+        measurements_csv(protocol, (stored for _, stored in reversed(found))),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="cardioanalysis-{protocol}.csv"'
+        },
     )
 
 

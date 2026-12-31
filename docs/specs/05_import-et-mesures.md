@@ -1,6 +1,7 @@
 # 05 — Import et mesures
 
-> Version : 0.4.0, complétée en 0.4.1 (IMP-06). Tests manuels : [05](../tests-manuels/05_import-et-mesures.md).
+> Version : 0.4.0, complétée en 0.4.1 (IMP-06) et en 0.5.0 (export, IMP-56 à IMP-60). Tests manuels : [05](../tests-manuels/05_import-et-mesures.md),
+> et [06](../tests-manuels/06_forme.md) pour l'export.
 
 ## Besoin
 
@@ -112,6 +113,16 @@ arrêter l'enregistrement.
 | **IMP-40** | Après une suppression, les scores de forme des jours suivants sont recalculés, pour le même type de mesure. La charge d'entraînement du jour, si elle dépendait de ce score, est effacée, comme le fait cardiolab : elle attend une nouvelle mesure. | auto |
 | **IMP-41** | Supprimer une mesure qui n'existe plus répond qu'elle est introuvable et ne change rien. | auto, manuel |
 
+### Exporter
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **IMP-56** | Les mesures se téléchargent en CSV, **un fichier par type de mesure** : les deux types n'ont pas les mêmes valeurs. Les droits sont ceux de la liste (IMP-33). | auto, manuel |
+| **IMP-57** | Il y a une ligne par mesure, de la plus ancienne à la plus récente, avec toutes les valeurs du détail (IMP-38), arrondies à 4 décimales. Une valeur absente donne une cellule vide. La période est facultative ; sans mesure, il ne reste que les titres. | auto, manuel |
+| **IMP-58** | Le fichier s'ouvre directement dans un **tableur en français** : point-virgule entre les cellules, virgule décimale, UTF-8 avec marque d'ordre des octets, dates `AAAA-MM-JJ`. Les titres sont des codes fixes, avec leur unité. | auto, manuel |
+| **IMP-59** | Aucune cellule n'est lue comme une **formule** : il n'y a pas de texte libre, et un texte qui commencerait par `=`, `+`, `-`, `@`, une tabulation ou un retour chariot est précédé d'une apostrophe. | auto, manuel |
+| **IMP-60** | Le nom du fichier ne contient que le type de mesure, aucun identifiant. Les intervalles RR n'y sont pas : ils relèvent de l'export des données personnelles (version 0.7.0). | auto, manuel |
+
 ### Graphiques d'une mesure
 
 | Règle | Description | Vérifiée par |
@@ -146,7 +157,7 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 | Date à venir | 422 | `future_date` | IMP-13 |
 | Jour déjà pris | 409 | `measurement_exists` | IMP-16 |
 | Mesure introuvable, ou d'un autre utilisateur | 404 | `measurement_not_found` | IMP-34, IMP-41 |
-| Période à l'envers (début après fin) | 422 | `invalid_period` | IMP-35 |
+| Période à l'envers (début après fin) | 422 | `invalid_period` | IMP-35, IMP-57 |
 | Filtre ou page hors limites | 422 | — | IMP-35, IMP-36 |
 | Mesure sans intervalles RR | 404 | `raw_data_missing` | IMP-48 |
 | Phase demandée pour une mesure au repos ou une série dans le temps | 422 | `phase_not_available` | IMP-47 |
@@ -164,7 +175,6 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 - Images des graphiques : l'API ne renvoie que les points. Le site en fait des graphiques interactifs, avec les valeurs au survol.
 - Graphiques des séances d'entraînement : version 0.6.0.
 - Choix de la méthode du spectre : celle de l'analyse (Lomb-Scargle).
-- Export des mesures : version 0.5.0.
 - Autres protocoles (cohérence, récupération…) : version 0.8.0.
 - Heure de la mesure : la base ne garde que la date.
 - Séances d'entraînement : version 0.6.0.

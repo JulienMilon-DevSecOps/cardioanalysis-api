@@ -128,7 +128,7 @@ class KeycloakAdmin:
                     "client_secret": self._secret,
                 }
             ).encode()
-            request = urllib.request.Request(  # noqa: S310 (scheme checked)
+            request = urllib.request.Request(  # noqa: S310 (scheme checked)  # nosec B310
                 f"{self._issuer}/protocol/openid-connect/token",
                 data=body,
                 method="POST",
@@ -162,7 +162,7 @@ class KeycloakAdmin:
     def _send(self, request: urllib.request.Request, operation: str) -> bytes:
         """Send a request; return the body. Errors carry no secret."""
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as resp:  # noqa: S310
+            with urllib.request.urlopen(request, timeout=self._timeout) as resp:  # noqa: S310  # nosec B310
                 return resp.read()
         except urllib.error.HTTPError as exc:
             raise _HTTPStatusError(operation, exc.code) from None
@@ -175,7 +175,7 @@ class KeycloakAdmin:
         """Call the admin API; ``None`` on 404. A 401 renews the token once."""
         self.ensure_configured()
         for attempt in (1, 2):
-            request = urllib.request.Request(  # noqa: S310 (scheme checked)
+            request = urllib.request.Request(  # noqa: S310 (scheme checked)  # nosec B310
                 url,
                 method=method,
                 headers={"Authorization": f"Bearer {self._service_token()}"},
