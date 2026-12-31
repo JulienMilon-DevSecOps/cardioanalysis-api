@@ -1,6 +1,6 @@
 # 06 — Forme
 
-> Version : 0.5.0, en cours (#11, #12 ; complétée par #55 et #56). Tests manuels : à la
+> Version : 0.5.0, en cours (#11, #12, #55 ; complétée par #56). Tests manuels : à la
 > clôture de la version (#57).
 
 ## Besoin
@@ -48,12 +48,27 @@ l'import (spec 05) ; ces routes le lisent.
 Le total des composantes est le score enregistré, sauf pour une ancienne mesure sans
 intervalles RR : son score n'est plus recalculé et peut venir d'une version précédente.
 
+## Stabilité
+
+La stabilité dit si la variabilité de la **semaine** est dans la zone habituelle de la
+personne, et si elle est régulière d'un jour à l'autre. cardiolab calcule la série et ses
+seuils (Plews et al. 2012, 2013 ; Buchheit 2014) ; l'API n'en fixe aucun.
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **FOR-19** | Il y a un point par jour mesuré : valeur du jour, moyenne et variation sur 7 jours, zone habituelle, seuil de variation et état. La série est celle de cardiolab sur **tout l'historique** : le début de la période demandée est comparé aux jours d'avant. | auto |
+| **FOR-20** | L'**état** est un code : `coping` (moyenne au-dessus de la zone), `normal` (dedans), `maladaptation` (en dessous), `overreaching_risk` (en dessous, avec une variation plus forte que d'habitude). Le site écrit le texte, qui n'est **jamais un diagnostic**. | auto |
+| **FOR-21** | L'état demande 3 mesures sur les 7 derniers jours et 6 dans les 28 jours d'avant ; en mesurant chaque jour, il arrive donc à la **13e mesure**. Sans cela, il est nul, comme les valeurs qui manquent. La réponse donne le nombre de mesures et les minimums. | auto |
+| **FOR-22** | Une mesure de qualité médiocre n'a **pas de point** : cardiolab l'écarte. Elle reste visible dans l'historique du score (FOR-17). | auto |
+| **FOR-23** | Seule la mesure principale est lue (FOR-11). La période suit les règles de l'historique du score (FOR-15, FOR-16). | auto |
+| **FOR-24** | La stabilité a sa propre fonctionnalité, « Forme : stabilité » (`readiness.stability`) : elle s'ouvre à part de « Forme du jour ». | auto |
+
 ## Refus
 
 | Situation | Statut | Code | Règle |
 |---|---|---|---|
 | Compte non approuvé | 403 | `account_pending`, `account_rejected`, `account_suspended` | FOR-07 |
-| Fonctionnalité fermée | 403 | `feature_disabled` | FOR-07 |
+| Fonctionnalité fermée | 403 | `feature_disabled` | FOR-07, FOR-24 |
 | Jour à venir | 422 | `future_date` | FOR-09 |
 | Début après la fin | 422 | `invalid_period` | FOR-16 |
 | Plus de 366 jours | 422 | `period_too_long` | FOR-16 |
@@ -62,4 +77,4 @@ intervalles RR : son score n'est plus recalculé et peut venir d'une version pr�
 
 - Choisir la période : la normale ne serait plus celle du score.
 - Signaux de vigilance ; séances sur le graphique (V-0.6.0).
-- Stabilité (#55), export (#56) : à venir dans cette spec.
+- Export (#56) : à venir dans cette spec.

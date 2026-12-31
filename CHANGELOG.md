@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   6 measurements in the 28 days before. Rules `FOR-10` to `FOR-18` in
   `docs/specs/06_forme.md` (#12).
 
+### Added — Stability
+
+* `GET /v1/monitoring?from=&to=` (feature `readiness.stability`): for each measured day,
+  mean and variation of lnRMSSD over 7 days, usual range and state, as computed by
+  cardiolab. `state` is `null` while measurements are missing. Rules `FOR-19` to `FOR-24`
+  in `docs/specs/06_forme.md` (#55).
+
 ### Changed — cardiolab 0.16.0
 
 * cardiolab 0.16.0 is required. It no longer installs matplotlib nor Pillow: the image is
