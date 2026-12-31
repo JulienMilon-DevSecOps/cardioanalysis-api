@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+**Upgrading from 0.4.1**: no migration and no reprocessing. cardiolab 0.16.0 is required
+(`uv sync`). Before starting:
+
+* `KEYCLOAK_ISSUER` must use `https` outside the local machine, otherwise the API does not
+  start; on a private network without HTTPS, set `KEYCLOAK_ALLOW_INSECURE_HTTP=true`;
+* `/docs` is closed unless `API_DOCS_ENABLED=true`;
+* set `ALLOWED_HOSTS` at every deployment;
+* open the features `readiness` and `readiness.stability`, `off` by default.
+
 ### Added — Personal norm
 
 * `GET /v1/me/baseline` (feature `readiness`): the norm the morning score is compared
