@@ -1,6 +1,6 @@
 # 06 — Forme
 
-> Version : 0.5.0, en cours (#11 ; complétée par #12, #55 et #56). Tests manuels : à la
+> Version : 0.5.0, en cours (#11, #12 ; complétée par #55 et #56). Tests manuels : à la
 > clôture de la version (#57).
 
 ## Besoin
@@ -14,17 +14,39 @@ utilise, sans écart possible entre les deux.
 | Règle | Description | Vérifiée par |
 |---|---|---|
 | **FOR-01** | La normale est calculée sur les mesures de la **mesure principale** du profil (au repos par défaut). Pour le test orthostatique, seule la phase allongée compte, comme pour le score. | auto |
-| **FOR-02** | La fenêtre compte des **mesures**, pas des jours : les 7 dernières, même espacées. Après une pause, elle remonte plus loin dans le temps ; la période couverte est donnée. Le nombre 7 est celui de cardiolab, que l'API ne fixe pas. | auto |
+| **FOR-02** | La normale couvre les **28 jours avant le jour demandé**, comme le score. La mesure de ce jour n'en fait pas partie : c'est elle que l'on compare. Après une longue pause, la normale se vide et le score revient à 50. | auto |
 | **FOR-03** | Les mesures de qualité médiocre (`poor`) ne comptent ni dans les valeurs, ni dans le nombre de mesures. | auto |
-| **FOR-04** | La normale est **prête** quand la fenêtre est pleine : c'est à la 7e mesure du même type que le score devient personnel. Avant, les valeurs déjà disponibles sont données. | auto |
+| **FOR-04** | La normale est **prête** à partir de **6 mesures** dans ces 28 jours : le premier score personnel arrive donc à la **7e mesure** du même type, même sans mesurer tous les jours. Avant, les valeurs déjà disponibles sont données. Les nombres 28 et 6 viennent de cardiolab. | auto |
 | **FOR-05** | Sans mesure, la réponse est vide mais réussie : rien n'est prêt, les valeurs sont nulles. | auto |
 | **FOR-06** | Seules les mesures de la personne connectée sont lues. | auto |
 | **FOR-07** | Il faut un compte approuvé et la fonctionnalité « Forme du jour » (`readiness`). | auto |
 | **FOR-08** | Les valeurs ne sont pas arrondies ; l'arrondi relève de l'affichage. | auto |
+| **FOR-09** | L'API ne connaît pas le fuseau horaire de la personne : le site envoie son jour. Sans jour, c'est aujourd'hui en temps universel. Un jour à venir est refusé, avec la même tolérance que l'import (IMP-13). | auto |
 
 Valeurs données : moyenne et écart-type du RMSSD, moyenne du lnRMSSD, fréquence cardiaque
-moyenne, taille de la fenêtre, nombre de mesures utilisées, première et dernière date.
+moyenne, jour demandé, nombre de jours couverts, nombre de mesures utilisées et nécessaires,
+première et dernière date.
 L'écart-type demande au moins deux mesures.
+
+## Score du jour et historique
+
+Le score du matin va de 0 à 100 ; 50 est l'état habituel. Il est calculé et enregistré à
+l'import (spec 05) ; ces routes le lisent.
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **FOR-10** | Le score donné est celui **enregistré**, jamais recalculé à la lecture. Un import ou une suppression le met à jour (IMP-40). | auto |
+| **FOR-11** | Seule la **mesure principale** du profil est lue. Pour le test orthostatique, le score est celui de la phase allongée. | auto |
+| **FOR-12** | La **zone** est un code de cardiolab, d'après le score exact, non arrondi. Le libellé et la recommandation sont écrits par le site. | auto |
+| **FOR-13** | Un score est **personnel** (`personal`) s'il y a au moins 6 mesures, hors qualité médiocre, dans les 28 jours précédents. Sinon il vaut 50 par défaut. | auto |
+| **FOR-14** | Un jour **sans mesure** donne une réponse réussie, sans score, avec la dernière mesure d'avant ce jour s'il y en a une. | auto |
+| **FOR-15** | L'historique a un point par jour mesuré, du plus ancien au plus récent ; les jours sans mesure sont absents. Une période sans mesure donne une liste vide. | auto |
+| **FOR-16** | La période est obligatoire, bornes comprises, de **366 jours** au plus. | auto |
+| **FOR-17** | Les mesures de qualité médiocre restent visibles, avec leur qualité. | auto |
+| **FOR-18** | Les **4 composantes** (lnRMSSD, FC de repos, tendance de la semaine, DFA α1) sont des scores de 0 à 100, donnés avec leur poids. Elles sont calculées à la lecture, avec le même résultat que sur tout l'historique : toujours pour le score du jour, sur demande pour l'historique. | auto |
+
+Le total des composantes est le score enregistré, sauf pour une ancienne mesure sans
+intervalles RR : son score n'est plus recalculé et peut venir d'une version précédente.
 
 ## Refus
 
@@ -32,8 +54,12 @@ L'écart-type demande au moins deux mesures.
 |---|---|---|---|
 | Compte non approuvé | 403 | `account_pending`, `account_rejected`, `account_suspended` | FOR-07 |
 | Fonctionnalité fermée | 403 | `feature_disabled` | FOR-07 |
+| Jour à venir | 422 | `future_date` | FOR-09 |
+| Début après la fin | 422 | `invalid_period` | FOR-16 |
+| Plus de 366 jours | 422 | `period_too_long` | FOR-16 |
 
 ## Hors périmètre
 
-- Choisir la taille de la fenêtre : la normale ne serait plus celle du score.
-- Score du jour et historique (#12), stabilité (#55), export (#56) : à venir dans cette spec.
+- Choisir la période : la normale ne serait plus celle du score.
+- Signaux de vigilance ; séances sur le graphique (V-0.6.0).
+- Stabilité (#55), export (#56) : à venir dans cette spec.

@@ -11,9 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `GET /v1/me/baseline` (feature `readiness`): the norm the morning score is compared
   with — mean and standard deviation of RMSSD, mean lnRMSSD, mean heart rate, over the
-  last 7 measurements of the primary protocol (lying phase for the orthostatic test),
-  `poor` ones left out. The window counts measurements, not days; `ready` once it is full.
-  Rules `FOR-01` to `FOR-08` in `docs/specs/06_forme.md` (#11).
+  28 days before `date`, as the score does, for the primary protocol (lying phase for the
+  orthostatic test), `poor` ones left out. `ready` from 6 measurements on: the 7th gets
+  the first personal score. Rules `FOR-01` to `FOR-09` in `docs/specs/06_forme.md`
+  (#11, #12).
+
+### Added — Readiness scores
+
+* `GET /v1/readiness/today`: the stored score of a day (query `date`), its zone, its
+  quality and its four components with their weights; without a measurement that day,
+  `score: null` and the last one before.
+* `GET /v1/readiness?from=&to=&components=`: one point per measured day, over 366 days
+  at most (`422 period_too_long`), with the bounds of the zones.
+* `personal` tells a personal score from a neutral 50, given while there are fewer than
+  6 measurements in the 28 days before. Rules `FOR-10` to `FOR-18` in
+  `docs/specs/06_forme.md` (#12).
 
 ### Changed — cardiolab 0.16.0
 

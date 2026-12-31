@@ -26,7 +26,7 @@ from cardiolab.signals.rr import RRSeries
 
 from app.routers.measurement_views import summary
 from app.services import db
-from app.services.fitness import personal_norm
+from app.services.fitness import personal_norm, readiness_history, readiness_of_day
 from app.services.measurements import (
     MeasurementExistsError,
     analyse_recording,
@@ -391,15 +391,49 @@ def test_personal_norm_reads_only_its_owner(repo: HRVRepository) -> None:
     start = date(2026, 1, 1)
     for i in range(9):
         _import(repo, user_id, start + timedelta(days=2 * i), seed=i)
-    _import(repo, other, start, seed=500)
+    _import(repo, other, start + timedelta(days=5), seed=500)
 
-    mine, theirs = personal_norm(repo, user_id), personal_norm(repo, other)
+    day = start + timedelta(days=30)
+    mine, theirs = personal_norm(repo, user_id, day), personal_norm(repo, other, day)
 
-    assert (mine.measurement_count, mine.window, mine.ready) == (7, 7, True)
-    assert mine.first_date == start + timedelta(days=4)
+    assert (mine.measurement_count, mine.ready) == (8, True)
+    assert mine.first_date == start + timedelta(days=2)
     assert mine.last_date == start + timedelta(days=16)
     assert (theirs.measurement_count, theirs.ready) == (1, False)
     assert theirs.mean_rmssd != mine.mean_rmssd
+
+
+@pytest.mark.parametrize("protocol", ["resting", "orthostatic"])
+def test_readiness_follows_imports_and_deletions(
+    repo: HRVRepository, protocol: str
+) -> None:
+    """GET /v1/readiness on real tables: stored scores, components adding up."""
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(9)]
+    for user in (user_id, other):
+        save_profile(repo, user, ProfileValues(primary_protocol=protocol))
+    for i, day in enumerate(days):
+        _import(repo, user_id, day, seed=i, protocol=protocol)
+    _import(repo, other, days[0], seed=99, protocol=protocol)
+
+    def read(user: str = user_id):
+        return readiness_history(repo, user, days[0], days[-1], components=True)
+
+    found, before = read()
+    assert (found, [p.day for p in before]) == (protocol, days)
+    for point in before:
+        assert point.components.score == pytest.approx(point.score)
+
+    assert delete_measurement(repo, user_id, protocol, days[1])
+
+    _, after = read()
+    assert [p.day for p in after] == [days[0], *days[2:]]
+    assert after[-1].score != before[-1].score
+    for point in after:
+        assert point.components.score == pytest.approx(point.score)
+    _, deleted, last = readiness_of_day(repo, user_id, days[1])
+    assert (deleted.score, last.day) == (None, days[0])
+    assert [p.day for p in read(other)[1]] == [days[0]]
 
 
 def test_user_lock_makes_the_second_request_wait() -> None:
