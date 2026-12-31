@@ -1,6 +1,7 @@
 # 05 — Import et mesures
 
-> Version : 0.4.0, complétée en 0.4.1 (IMP-06) et en 0.5.0 (export, IMP-56 à IMP-60). Tests manuels : [05](../tests-manuels/05_import-et-mesures.md).
+> Version : 0.4.0, complétée en 0.4.1 (IMP-06) et en 0.5.0 (export, IMP-56 à IMP-60). Tests manuels : [05](../tests-manuels/05_import-et-mesures.md),
+> et [06](../tests-manuels/06_forme.md) pour l'export.
 
 ## Besoin
 
@@ -116,11 +117,11 @@ arrêter l'enregistrement.
 
 | Règle | Description | Vérifiée par |
 |---|---|---|
-| **IMP-56** | Les mesures se téléchargent en CSV, **un fichier par type de mesure** : les deux types n'ont pas les mêmes valeurs. Les droits sont ceux de la liste (IMP-33). | auto |
-| **IMP-57** | Il y a une ligne par mesure, de la plus ancienne à la plus récente, avec toutes les valeurs du détail (IMP-38), arrondies à 4 décimales. Une valeur absente donne une cellule vide. La période est facultative ; sans mesure, il ne reste que les titres. | auto |
-| **IMP-58** | Le fichier s'ouvre directement dans un **tableur en français** : point-virgule entre les cellules, virgule décimale, UTF-8 avec marque d'ordre des octets, dates `AAAA-MM-JJ`. Les titres sont des codes fixes, avec leur unité. | auto, manuel (0.5.0) |
-| **IMP-59** | Aucune cellule n'est lue comme une **formule** : il n'y a pas de texte libre, et un texte qui commencerait par `=`, `+`, `-`, `@`, une tabulation ou un retour chariot est précédé d'une apostrophe. | auto |
-| **IMP-60** | Le nom du fichier ne contient que le type de mesure, aucun identifiant. Les intervalles RR n'y sont pas : ils relèvent de l'export des données personnelles (version 0.7.0). | auto |
+| **IMP-56** | Les mesures se téléchargent en CSV, **un fichier par type de mesure** : les deux types n'ont pas les mêmes valeurs. Les droits sont ceux de la liste (IMP-33). | auto, manuel |
+| **IMP-57** | Il y a une ligne par mesure, de la plus ancienne à la plus récente, avec toutes les valeurs du détail (IMP-38), arrondies à 4 décimales. Une valeur absente donne une cellule vide. La période est facultative ; sans mesure, il ne reste que les titres. | auto, manuel |
+| **IMP-58** | Le fichier s'ouvre directement dans un **tableur en français** : point-virgule entre les cellules, virgule décimale, UTF-8 avec marque d'ordre des octets, dates `AAAA-MM-JJ`. Les titres sont des codes fixes, avec leur unité. | auto, manuel |
+| **IMP-59** | Aucune cellule n'est lue comme une **formule** : il n'y a pas de texte libre, et un texte qui commencerait par `=`, `+`, `-`, `@`, une tabulation ou un retour chariot est précédé d'une apostrophe. | auto, manuel |
+| **IMP-60** | Le nom du fichier ne contient que le type de mesure, aucun identifiant. Les intervalles RR n'y sont pas : ils relèvent de l'export des données personnelles (version 0.7.0). | auto, manuel |
 
 ### Graphiques d'une mesure
 

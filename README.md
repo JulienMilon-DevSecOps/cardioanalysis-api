@@ -889,7 +889,7 @@ At every deployment, also set:
 | v0.3.0  | ✅ **Accounts and beta**: `/v1` prefix and API migrations, move to Keycloak, accounts and statuses, administration and audit, account deletion, consents, feature flags, beta survey, e-mails, registration periods, waiting list |
 | v0.4.0  | ✅ **Profile and import**: sports profile, two-step import (preview, then import) of resting measurements and orthostatic tests from RR text, CSV and Garmin FIT files, `/measurements` (list, detail, deletion, chart series), CORS, logs without client address |
 | v0.4.1  | ✅ Fixes of the security campaign: validation errors without the value sent, limits on files and request bodies, security headers, image without pip |
-| v0.5.0  | **Fitness**: readiness (today and history), baseline, monitoring, CSV export |
+| v0.5.0  | ✅ **Fitness**: personal norm, readiness (today and history), stability, CSV export of the measurements; hardening before deployment |
 | v0.6.0  | **Training**: workouts, training load (ATL/CTL/TSB), calendar, sports reference |
 | v0.7.0  | **GDPR and beta**: personal data export, purge after 30 days, versioned legal texts and consent renewal, beta statistics — **beta opening** |
 | v0.8.0  | **Tests**: summaries, history and comparison for the cardiolab protocols (coherence, HRR, drift, VO2max...) |
