@@ -391,12 +391,13 @@ def test_personal_norm_reads_only_its_owner(repo: HRVRepository) -> None:
     start = date(2026, 1, 1)
     for i in range(9):
         _import(repo, user_id, start + timedelta(days=2 * i), seed=i)
-    _import(repo, other, start, seed=500)
+    _import(repo, other, start + timedelta(days=5), seed=500)
 
-    mine, theirs = personal_norm(repo, user_id), personal_norm(repo, other)
+    day = start + timedelta(days=30)
+    mine, theirs = personal_norm(repo, user_id, day), personal_norm(repo, other, day)
 
-    assert (mine.measurement_count, mine.window, mine.ready) == (7, 7, True)
-    assert mine.first_date == start + timedelta(days=4)
+    assert (mine.measurement_count, mine.ready) == (8, True)
+    assert mine.first_date == start + timedelta(days=2)
     assert mine.last_date == start + timedelta(days=16)
     assert (theirs.measurement_count, theirs.ready) == (1, False)
     assert theirs.mean_rmssd != mine.mean_rmssd
