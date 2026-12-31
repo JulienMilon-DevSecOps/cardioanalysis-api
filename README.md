@@ -399,6 +399,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | Method | Endpoint | Access | Description |
 |--------|----------|--------|-------------|
 | GET    | `/v1/measurements` | approved | The user's measurements, most recent first (query `protocol`, `from`, `to`, `limit`, `offset`) |
+| GET    | `/v1/measurements/export.csv` | approved | The measurements of a protocol as a CSV file (query `protocol`, `from`, `to`) |
 | GET    | `/v1/measurements/{protocol}/{day}` | approved | One measurement with every computed value |
 | GET    | `/v1/measurements/{protocol}/{day}/series` | approved | The points of one chart (query `kind`, `phase`) |
 | DELETE | `/v1/measurements/{protocol}/{day}` | approved | Delete a measurement and its RR intervals → `204` |
@@ -431,6 +432,13 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Rights.** An approved account is enough: no agreement and no feature. A user can see and delete their data while the import is closed. Another user's measurement answers `404 measurement_not_found`, as one that does not exist.
 - **Deletion.** Definitive, RR intervals included; the front asks for confirmation. The scores of the following days of the same protocol are recomputed, and so are the training loads built from them. The load of the deleted day is cleared (`trimp = null`) until a new measurement of that day is imported. Deleting again answers `404`.
 - **Not in the admin journal.** Imports and deletions by a user of their own data are not recorded in the audit journal: together, they would form the user's measurement history.
+
+**CSV export**: `GET /v1/measurements/export.csv?protocol=resting&from=&to=`, one file per protocol (`protocol` is required), one line per measurement, oldest first.
+
+- **Format.** Made for a French spreadsheet: `;` between the cells, decimal comma, UTF-8 with a byte order mark, dates as `YYYY-MM-DD`. In pandas: `read_csv(path, sep=";", decimal=",")`. Values are rounded to 4 decimals; a missing one is an empty cell.
+- **Columns.** `date`, `score`, `quality`, `artifact_pct`, `duration_sec`, `spectral_method`, then the 19 values of the detail with their unit (`rmssd_ms`, `mean_hr_bpm`, `hf_ms2`…; `hf_share` is `hf_pct`, from 0 to 1). For the orthostatic test, they are prefixed with `supine_` and `standing_`, after `standing_score`, `hr_rise_bpm`, the transition and the changes between the phases.
+- **No formula.** The file holds no free text; a text starting with `=`, `+`, `-`, `@`, a tab or a carriage return would get a leading apostrophe.
+- **Name.** `cardioanalysis-resting.csv` or `cardioanalysis-orthostatic.csv`, in `Content-Disposition`, which the site can read (CORS).
 
 **Chart series**: computed on demand from the stored RR intervals, nothing more is stored. The API returns points only; the site draws interactive charts and shows each point's exact values on hover.
 

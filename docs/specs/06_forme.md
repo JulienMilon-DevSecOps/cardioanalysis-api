@@ -1,6 +1,6 @@
 # 06 — Forme
 
-> Version : 0.5.0, en cours (#11, #12, #55 ; complétée par #56). Tests manuels : à la
+> Version : 0.5.0, en cours (#11, #12, #55). Tests manuels : à la
 > clôture de la version (#57).
 
 ## Besoin
@@ -77,4 +77,4 @@ seuils (Plews et al. 2012, 2013 ; Buchheit 2014) ; l'API n'en fixe aucun.
 
 - Choisir la période : la normale ne serait plus celle du score.
 - Signaux de vigilance ; séances sur le graphique (V-0.6.0).
-- Export (#56) : à venir dans cette spec.
+- Export CSV des mesures : spec [05](05_import-et-mesures.md), `IMP-56` à `IMP-60`.

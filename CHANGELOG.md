@@ -34,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cardiolab. `state` is `null` while measurements are missing. Rules `FOR-19` to `FOR-24`
   in `docs/specs/06_forme.md` (#55).
 
+### Added — CSV export
+
+* `GET /v1/measurements/export.csv?protocol=&from=&to=`: every computed value, one file per
+  protocol, one line per measurement, in the format a French spreadsheet opens directly.
+  No cell can be read as a formula, and the file name identifies no one.
+* CORS: the site can read `Content-Disposition`. Rules `IMP-56` to `IMP-60` in
+  `docs/specs/05_import-et-mesures.md` (#56).
+
 ### Changed — cardiolab 0.16.0
 
 * cardiolab 0.16.0 is required. It no longer installs matplotlib nor Pillow: the image is
