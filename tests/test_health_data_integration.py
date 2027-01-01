@@ -28,6 +28,7 @@ from cardiolab.signals.rr import RRSeries
 from app.routers.measurement_csv import COLUMNS, measurements_csv
 from app.routers.measurement_views import summary
 from app.services import db
+from app.services.calendar import load_calendar
 from app.services.fitness import (
     personal_norm,
     readiness_history,
@@ -729,6 +730,35 @@ def test_workout_detail(repo: HRVRepository) -> None:
     )
     assert [s.day for s in scores] == [day, day + timedelta(days=1)]
     assert detail_workout(repo, other, workout_id) is None
+
+
+def test_calendar(repo: HRVRepository) -> None:
+    """Days of the real tables, per account, following the deletions."""
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(4)]
+    for user in (user_id, other):
+        save_profile(repo, user, ProfileValues(load_method="rpe"))
+    _import(repo, user_id, days[1], seed=1)
+    _import(repo, user_id, days[3], seed=2, protocol="orthostatic")
+    workout = create_workout(repo, user_id, _workout(days[1], rpe=5))
+
+    found, regularity = load_calendar(repo, user_id, days[0], days[3])
+
+    assert [d.day for d in found] == days
+    assert [d.measurements for d in found] == [[], ["resting"], [], ["orthostatic"]]
+    assert found[1].score is not None
+    assert found[3].score is None  # not the main measurement
+    assert [w["trimp"] for w in found[1].workouts] == [300]
+    assert (regularity.measured_days, regularity.counted_days) == (2, 3)
+
+    delete_measurement(repo, user_id, "resting", days[1])
+    delete_workout(repo, user_id, workout.row["activity_id"])
+    found, regularity = load_calendar(repo, user_id, days[0], days[3])
+    assert (found[1].measurements, found[1].workouts) == ([], [])
+    assert regularity.measured_pct == 100
+    nothing, regularity = load_calendar(repo, other, days[0], days[3])
+    assert not any(d.measurements or d.workouts for d in nothing)
+    assert regularity.measured_pct is None
 
 
 def test_workout_list(repo: HRVRepository) -> None:
