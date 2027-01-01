@@ -360,7 +360,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 
 - **RR intervals.** A watch writes them only with HRV logging on and a chest strap. Without them, an activity that is not a workout answers `422 no_rr_intervals`: the front explains the setting.
 - **Workouts.** An activity with a sport, known to cardiolab or not, is a workout: `suggested_type` is `workout`, `n_beats` 0 and `quality` `null` (its beats are not used, so their number is not limited), and `workout` gives what to check: `{"start_time": "2026-01-15T06:30:00Z", "sport": "running", "duration_min": 61.5, "hr_mean": 142.0}`. `duration_min` and `hr_mean` are `null` when absent or impossible. Sent as a measurement, it answers `422 workout_not_supported`. An activity without a precise sport (`training`, breathing, other) is judged on its beats.
-- **Importing a workout.** `date` is the user's own day, sent by the site. `sport`, `duration_min` and `hr_mean` replace the values of the file. The duration runs from the first to the last record, pauses included. The same file is accepted once (`409 workout_already_imported`, final); a workout entered by hand with the same date and sport answers `409 workout_exists`, to be confirmed with `allow_duplicate=true`.
+- **Importing a workout.** `date` is the user's own day, sent by the site. `sport`, `duration_min` and `hr_mean` replace the values of the file. The duration is the time of the watch's timer, without the pauses; without a usable timer, it runs from the first to the last record. The same file is accepted once (`409 workout_already_imported`, final); a workout entered by hand with the same date and sport answers `409 workout_exists`, to be confirmed with `allow_duplicate=true`.
 - **Date.** The start of the activity, in UTC: the user confirms it.
 - **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitdecode`, through `cardiolab[garmin]`) takes 4 to 6 s per MB, and a 30-minute measurement is under 100 KB. For a measurement, the 10,000 beats are counted once the file is read, before the quality. One FIT file is read at a time: a request waits 10 s at most, then answers `503 import_busy` with `Retry-After` (the front tries again). A damaged file answers `422 unreadable_file`, never `500`.
 
@@ -546,7 +546,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | POST   | `/v1/workouts?allow_duplicate=` | approved + `training.sessions`, required agreements given | Record a workout → `201`, with its load |
 | POST   | `/v1/workouts/load-preview` | approved + `training.sessions` | The load a workout would have. Nothing is recorded |
 | GET    | `/v1/workouts?sport=&from=&to=&pending=&limit=&offset=` | approved + `training.sessions` | List, the most recent first (30 by default, 100 at most) |
-| GET    | `/v1/workouts/{workout_id}` | approved + `training.sessions` | One workout |
+| GET    | `/v1/workouts/{workout_id}` | approved + `training.sessions` | One workout, where its load comes from and what it changes |
 | PATCH  | `/v1/workouts/{workout_id}` | approved + `training.sessions`, required agreements given | Change the fields sent; the load is computed again |
 | DELETE | `/v1/workouts/{workout_id}` | approved + `training.sessions` | Delete → `204` |
 
@@ -572,6 +572,30 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Pending.** Without the data the method needs, `load` is `null` and `missing` lists the codes: `readiness` (measurement of the day, method `hrv`), `hr_mean`, `hr_max`, `hr_rest` (`banister`, the last two from the profile: an estimated HRmax is not used), `rpe`, `duration_min`. With `hrv`, importing the measurement of the day computes the load.
 - **Duplicates.** Same date, sport and duration → `409 workout_exists`, with the recorded one in `workout`. Send again with `allow_duplicate=true` once the user has confirmed.
 - **PATCH.** `null` clears `hr_mean`, `rpe` or `notes`, never the required fields.
+- **Detail.** `GET /v1/workouts/{workout_id}` adds three parts, each of which may be `null`:
+
+```json
+{
+  "load_explanation": {
+    "method": "banister", "load": 68.0, "matches_load": true,
+    "inputs": {"duration_min": 52.0, "hr_mean": 125.0, "hr_max": 185.0, "hr_rest": 56.0},
+    "missing": [], "load_factor": null,
+    "hr_reserve_share": 0.53, "sex_coefficient": 1.67, "sex_assumed": false
+  },
+  "effect": {
+    "before": {"atl": 19.0, "ctl": 31.6, "tsb": 12.6, "form_pct": 39.9, "zone": "fresh_detraining"},
+    "after": {"atl": 28.1, "ctl": 33.2, "tsb": 5.2, "form_pct": 15.5, "zone": "optimal"}
+  },
+  "readiness": {
+    "day": {"date": "2026-08-25", "score": 66.0, "zone": "excellent_recovery", "personal": true},
+    "next_day": null
+  }
+}
+```
+
+  - `load_explanation`: computed with the current profile and score. `matches_load` is `false` when the recorded `load` came from other values. `null` without a profile.
+  - `effect`: the same day without, then with the workout. `null` while it is pending.
+  - `readiness`: scores of that morning and of the very next one, `null` without a measurement. The whole part is `null` if the feature `readiness` is off.
 
 ### Training load
 

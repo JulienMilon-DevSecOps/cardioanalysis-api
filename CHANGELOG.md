@@ -7,9 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**Upgrading from 0.5.0**: cardiolab 0.17.1 is required (`uv sync`). **Apply cardiolab's migration
+**Upgrading from 0.5.0**: cardiolab 0.17.3 is required (`uv sync`). **Apply cardiolab's migration
 V011 before starting the API** (command in the README, *Database and migrations*): without it, the
 training sessions cannot be read. No reprocessing. Open the feature `training.sessions`.
+
+### Added — detail of a workout (#61)
+
+* `GET /v1/workouts/{id}` explains the load (`load_explanation`), gives what the workout changes
+  on its day (`effect`), and the readiness of that morning and of the next one (`readiness`).
+* cardiolab 0.17.3: the duration of an imported workout no longer counts the pauses, and its mean
+  heart rate is weighted by time, as the watch does.
 
 ### Added — training load (#13)
 
