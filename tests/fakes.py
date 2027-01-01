@@ -4,6 +4,7 @@ import smtplib
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -712,10 +713,13 @@ class FakeHRVRepository:
 
     def __enter__(self) -> "FakeHRVRepository":
         """Support ``with get_repository() as repo``."""
+        self._saved = deepcopy((self.profiles, self.sessions))
         return self
 
-    def __exit__(self, *exc_info: object) -> bool:
-        """Nothing to close."""
+    def __exit__(self, exc_type: object, *exc_info: object) -> bool:
+        """Roll the profiles and sessions back on an exception, like cardiolab."""
+        if exc_type is not None:
+            self.profiles, self.sessions = self._saved
         return False
 
     def load_user_profile(self, user_id: str) -> dict | None:
@@ -765,6 +769,15 @@ class FakeHRVRepository:
             }
         )
         return activity_id
+
+    def update_training_loads(
+        self, user_id: str, loads: dict[str, float | None]
+    ) -> int:
+        """Replace the load of several sessions of ``user_id``."""
+        found = [s for s in self.sessions.get(user_id, []) if s["activity_id"] in loads]
+        for session in found:
+            session["trimp"] = loads[session["activity_id"]]
+        return len(found)
 
     def delete_training_session(self, user_id: str, activity_id: str) -> bool:
         """Remove a session of ``user_id``."""

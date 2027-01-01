@@ -62,5 +62,5 @@ dans une liste commune au site et à l'application mobile.
 ## Hors périmètre
 
 - Ajouter ses propres sports.
-- Recalculer toutes les charges quand le profil change ; import d'un fichier de séance ; fatigue et
-  forme de fond : issues suivantes de la 0.6.0.
+- Recalcul de toutes les charges quand le profil change : spec [04](04_profil-sportif.md), `PRF-07`.
+- Import d'un fichier de séance, fatigue et forme de fond : issues suivantes de la 0.6.0.

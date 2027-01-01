@@ -37,14 +37,22 @@ profil resting hrv 1990 75 110 115 | tail -c 4     # PRF-03 : 422, repos au-dess
 appel $API/v1/me                             # PRF-03 : profil inchangé, hr_max null
 ```
 
-## 3. Choix verrouillés
+## 3. Recalcul des charges
+
+La séance dure une heure, avec un effort de 6 et sans fréquence cardiaque.
 
 ```bash
-profil orthostatic rpe 1990 75 190 50        # PRF-07 : 200, aucune séance
-sql "INSERT INTO cardioanalysis.hrv_training_sessions (activity_id, user_id, date) VALUES ('essai-$TEST_ID', '$TEST_ID', '2026-01-01')"
-profil orthostatic banister 1990 75 190 50   # PRF-07 : 409 recalculation_required
-profil resting rpe 1990 75 190 50            # PRF-07 : 409
-profil orthostatic rpe 1990 72 190 50        # PRF-08 : 200, poids 72
+charge() { sql "SELECT coalesce(trimp::text, 'en attente') FROM cardioanalysis.hrv_training_sessions WHERE user_id='$TEST_ID'"; }
+profil resting rpe 1990 75 190 50            # PRF-10 : 200, aucune séance
+sql "INSERT INTO cardioanalysis.hrv_training_sessions (activity_id, user_id, date, duration_min, rpe, trimp) VALUES ('essai-$TEST_ID', '$TEST_ID', '2026-01-01', 60, 6, 360)"
+profil resting banister 1990 75 190 50       # PRF-09 : 409 recalculation_required, total 1, changed 0, cleared 1
+charge                                       # PRF-09 : 360
+profil resting rpe 1991 72 190 50            # PRF-08 : 200, poids 72
+profil orthostatic rpe 1990 72 190 50        # PRF-10 : 200, sans effet sur la méthode rpe
+appel -X PUT "$API/v1/me/profile?recalculate=true" -H "$CT" -o /dev/null -d '{"primary_protocol":"resting","load_method":"banister","sex":"male","birth_year":1990,"height_cm":180,"weight_kg":72,"hr_max":190,"hr_rest":50}'   # PRF-09 : 200
+charge                                       # PRF-07 : en attente
+profil resting rpe 1990 72 190 50            # PRF-10 : 200, rien à confirmer
+charge                                       # PRF-11 : 360
 ```
 
 ## Nettoyer et arrêter

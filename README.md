@@ -294,7 +294,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 | GET    | `/health` | — (public) | Health check and version |
 | GET    | `/v1/me` | any | The user (`id`, `email`), their account (`status`, `role`, `display_name`, `onboarding_completed`) and [sports profile](#sports-profile). Rejected and suspended accounts get only their status (`profile: null`) |
 | PATCH  | `/v1/me` | approved | Change the display name: `{"display_name": "..."}`, 1–50 printable characters (no control, invisible or direction character: `422`). E-mail and password are changed in Keycloak |
-| PUT    | `/v1/me/profile` | approved, required agreements given | Create or replace the [sports profile](#sports-profile) → the profile, as in `GET /v1/me` |
+| PUT    | `/v1/me/profile` | approved, required agreements given | Create or replace the [sports profile](#sports-profile) (`?recalculate=true` to confirm new training loads) → the profile, as in `GET /v1/me` |
 | POST   | `/v1/me/onboarding/complete` | approved | Record that the user has seen the welcome screens (applies to all devices) → `204` |
 | DELETE | `/v1/me` | any (a valid token is enough) | Delete the account, all its data and the login → `204` (see [Account deletion](#account-deletion)) |
 | GET    | `/v1/me/consents` | any | Current state of every agreement, with the full history (see [Consents](#consents)) |
@@ -319,7 +319,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 
 - **Agreements.** Without one of the three required agreements (`age_18`, `terms`, `health_data`) the answer is `403 consent_required`, with the first missing one in `consent_type`. The front asks for it, records it with `POST /v1/me/consents`, then sends the request again.
 - **Maximum heart rate.** The response adds `hr_max_used`: `hr_max`, or an estimate from the birth year (Tanaka, computed by cardiolab) when it is `null`. The estimate is never stored. `hr_max_source` tells where `hr_max_used` comes from: `provided`, `tanaka`, `field_test`, `observed`, or `null` if unknown. Sending back an unchanged `hr_max` keeps its source.
-- **Locked choices.** Every training session is computed with the main measurement and the load method. They can change while there is no session; then the answer is `409 recalculation_required` and nothing is written.
+- **Training loads.** `load_method`, `primary_protocol`, `hr_max`, `hr_rest` and `sex` are used to compute the loads of the workouts: when one changes, all the loads are computed again with the profile, in one transaction. If an existing load would change or be cleared, the answer is first `409 recalculation_required`, with `"workouts": {"total": 120, "changed": 95, "cleared": 25}` (`cleared`: the new method lacks a value, the workout becomes pending), and nothing is written. Send the request again with `?recalculate=true` once the user has confirmed. Loads that were only pending are completed without asking. Readiness scores never change.
 
 ### File import
 
@@ -648,7 +648,7 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Workout that does not exist, or of another user | 404 | `workout_not_found` |
 | Recording or changing a workout, or previewing its load, without a sports profile | 409 | `profile_required` |
 | Recording the same workout twice (date, sport, duration), without `allow_duplicate` | 409 | `workout_exists` (+ `workout`) |
-| Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
+| Profile change that would alter existing training loads, without `recalculate` | 409 | `recalculation_required` (+ `workouts`) |
 | Uploaded file over `IMPORT_MAX_SIZE_MB`, or FIT file over 1 MB | 413 | `file_too_large` (+ `max_size_mb`) |
 | `Host` header not in `ALLOWED_HOSTS` | 400 | `invalid_host` |
 | Request body over 64 KB, outside `/v1/imports` | 413 | `request_too_large` (+ `max_size_kb`) |

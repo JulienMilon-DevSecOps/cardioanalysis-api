@@ -8,17 +8,19 @@ import json
 import logging
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from typing import get_args
 
 import psycopg2
 import pytest
 from cardiolab.analytics.hr_max import HR_MAX_SOURCES
-from cardiolab.analytics.training_load import LOAD_METHODS
+from cardiolab.analytics.training_load import LOAD_METHODS, session_load
+from cardiolab.protocols.resting import HRVFeatures
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from app.dependencies import get_accounts, get_consents
+from app.dependencies import get_accounts, get_consents, get_db
 from app.main import app
 from app.routers import auth as auth_router
 from app.routers import profile as profile_router
@@ -35,8 +37,8 @@ from app.services.consents import (
 from app.services.profile import (
     Profile,
     ProfileValues,
+    affects_loads,
     hr_max_source,
-    needs_recalculation,
 )
 from tests.fakes import (
     FakeAccountRepository,
@@ -124,13 +126,20 @@ class TestHrMaxSource:
         assert hr_max_source(self._CURRENT, None) is None
 
 
-def test_only_two_fields_need_a_recalculation() -> None:
-    """Physical data change freely."""
-    current = ProfileValues()
-
-    assert needs_recalculation(current, ProfileValues(load_method="rpe"))
-    assert needs_recalculation(current, ProfileValues(primary_protocol="orthostatic"))
-    assert not needs_recalculation(current, ProfileValues(sex="male", hr_max=190))
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"load_method": "rpe"}, True),
+        ({"primary_protocol": "orthostatic"}, True),
+        ({"hr_max": 190}, True),
+        ({"hr_rest": 50}, True),
+        ({"sex": "male"}, True),
+        ({"birth_year": 1990, "height_cm": 180.0, "weight_kg": 75.0}, False),
+    ],
+)
+def test_what_the_loads_depend_on(change: dict, *, expected: bool) -> None:
+    """Age, height and weight never change a load."""
+    assert affects_loads(ProfileValues(), ProfileValues(**change)) is expected
 
 
 def test_has_agreed_reads_the_latest_answer() -> None:
@@ -171,12 +180,27 @@ def test_nan_is_refused() -> None:
 
 
 @pytest.fixture
-def repo(monkeypatch: pytest.MonkeyPatch) -> FakeHRVRepository:
+def repo(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeHRVRepository]:
     """Share one in-memory cardiolab repository between both routes."""
     fake = FakeHRVRepository()
+    locked: list[str] = []
+
+    @contextmanager
+    def lock(_conn, user_id: str) -> Iterator[None]:
+        locked.append(user_id)
+        yield
+        locked.remove(user_id)
+
+    def open_locked() -> FakeHRVRepository:
+        assert locked, "the profile is written under the user's lock"
+        return fake
+
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(profile_router, "user_lock", lock)
     monkeypatch.setattr(auth_router, "get_repository", lambda: fake)
-    monkeypatch.setattr(profile_router, "get_repository", lambda: fake)
-    return fake
+    monkeypatch.setattr(profile_router, "get_repository", open_locked)
+    yield fake
+    app.dependency_overrides.pop(get_db, None)
 
 
 @pytest.fixture
@@ -339,38 +363,6 @@ class TestReplaceProfile:
 
         assert response.status_code == 422
 
-    @pytest.mark.parametrize("change", ["load_method", "primary_protocol"])
-    def test_choice_locked_by_training_sessions(
-        self, client: TestClient, user_id: str, repo: FakeHRVRepository, change: str
-    ) -> None:
-        """With a session, the choices are locked; physical data are not."""
-        headers = auth_headers(user_id)
-        client.put(_URL, json=_BODY, headers=headers)
-        repo.sessions[user_id] = [{"activity_id": "a"}]
-        before = dict(repo.profiles[user_id])
-        other = {"load_method": "rpe", "primary_protocol": "orthostatic"}[change]
-
-        refused = client.put(
-            _URL, json={**_BODY, change: other, "weight_kg": 60}, headers=headers
-        )
-
-        assert refused.status_code == 409
-        assert refused.json()["detail"]["code"] == "recalculation_required"
-        assert repo.profiles[user_id] == before
-        allowed = client.put(_URL, json={**_BODY, "weight_kg": 60}, headers=headers)
-        assert allowed.status_code == 200
-
-    def test_sessions_without_profile_use_the_defaults(
-        self, client: TestClient, user_id: str, repo: FakeHRVRepository
-    ) -> None:
-        """Sessions already computed with the default method lock it too."""
-        repo.sessions[user_id] = [{"activity_id": "a"}]
-
-        response = client.put(_URL, json=_BODY, headers=auth_headers(user_id))
-
-        assert response.status_code == 409
-        assert repo.profiles == {}
-
     def test_database_down(
         self, client: TestClient, user_id: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -384,6 +376,140 @@ class TestReplaceProfile:
         response = client.put(_URL, json=_BODY, headers=auth_headers(user_id))
 
         assert response.status_code == 503
+
+
+def _banister(**changes: object) -> float:
+    """Load of an hour at 140 bpm with the profile of ``_BODY``."""
+    values = {"hr_max": 188, "hr_rest": 52, "sex": "female", **changes}
+    return session_load("banister", 60, hr_mean=140, **values)
+
+
+class TestRecalculation:
+    """Profile and training loads change together, after a confirmation."""
+
+    @pytest.fixture(autouse=True)
+    def _history(
+        self, client: TestClient, user_id: str, repo: FakeHRVRepository
+    ) -> None:
+        """Three workouts: complete, without effort, without anything."""
+        self.client, self.user_id, self.repo = client, user_id, repo
+        assert self._put().status_code == 200
+        for day, hr_mean, rpe in ((1, 140, 6), (2, 140, None), (3, None, None)):
+            repo.save_training_session(
+                user_id,
+                f"2026-01-0{day}",
+                duration_min=60.0,
+                hr_mean=hr_mean,
+                rpe=rpe,
+                trimp=_banister() if hr_mean else None,
+            )
+        repo.save_training_session("other", "2026-01-01", trimp=77.0)
+
+    def _put(self, *, confirmed: bool | None = None, **changes: object):
+        params = {} if confirmed is None else {"recalculate": confirmed}
+        return self.client.put(
+            _URL,
+            params=params,
+            json=_BODY | changes,
+            headers=auth_headers(self.user_id),
+        )
+
+    def _loads(self) -> list[float | None]:
+        return [row["trimp"] for row in self.repo.sessions[self.user_id]]
+
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [
+            ({"load_method": "rpe"}, [360, None, None]),
+            ({"load_method": "hrv"}, [None, None, None]),
+            ({"hr_max": 195}, [_banister(hr_max=195)] * 2 + [None]),
+            ({"hr_rest": 45}, [_banister(hr_rest=45)] * 2 + [None]),
+            ({"hr_max": None}, [None, None, None]),
+            ({"sex": "male"}, [_banister(sex="male")] * 2 + [None]),
+        ],
+    )
+    def test_existing_loads_need_a_confirmation(
+        self, change: dict, expected: list
+    ) -> None:
+        """409 with the numbers and nothing written, then everything at once."""
+        before, loads = dict(self.repo.profiles[self.user_id]), self._loads()
+
+        for confirmed in (None, False):
+            refused = self._put(confirmed=confirmed, **change)
+            detail = refused.json()["detail"]
+            assert refused.status_code == 409
+            assert detail["code"] == "recalculation_required"
+            cleared = 2 - sum(load is not None for load in expected)
+            assert detail["workouts"] == {
+                "total": 3,
+                "changed": 2 - cleared,
+                "cleared": cleared,
+            }
+            assert self.repo.profiles[self.user_id] == before
+            assert self._loads() == loads
+
+        response = self._put(confirmed=True, **change)
+
+        assert response.status_code == 200
+        assert response.json().items() >= change.items()
+        assert self._loads() == expected
+        assert self.repo.sessions["other"][0]["trimp"] == 77.0
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"weight_kg": 60.0, "height_cm": 171.0, "birth_year": 1991},
+            # Without effect on the loads of this method
+            {"primary_protocol": "orthostatic"},
+        ],
+    )
+    def test_free_changes(self, change: dict) -> None:
+        """No confirmation when no existing load changes."""
+        loads = self._loads()
+
+        assert self._put(**change).status_code == 200
+
+        assert self._loads() == loads
+
+    def test_pending_loads_are_completed_without_asking(self) -> None:
+        """Adding the missing HRmax computes the loads that waited for it."""
+        self._put(confirmed=True, hr_max=None)
+        assert self._loads() == [None, None, None]
+
+        assert self._put().status_code == 200
+
+        assert self._loads() == [_banister(), _banister(), None]
+
+    def test_going_back_gives_the_same_loads(self) -> None:
+        """A workout keeps its own data: nothing is lost by a change."""
+        before = self._loads()
+
+        for method in ("rpe", "hrv", "banister"):
+            assert self._put(confirmed=True, load_method=method).status_code == 200
+
+        assert self._loads() == before
+
+    def test_readiness_of_the_main_protocol(self) -> None:
+        """``hrv``: the stored scores are read, and not changed."""
+        day = "2026-01-01"
+        self.repo.features[(self.user_id, day)] = HRVFeatures(date=day, score=30.0)
+
+        self._put(confirmed=True, load_method="hrv")
+
+        assert self._loads() == [session_load("hrv", 60, readiness=30), None, None]
+        assert self.repo.features[(self.user_id, day)].score == 30.0
+        refused = self._put(load_method="hrv", primary_protocol="orthostatic")
+        assert refused.json()["detail"]["workouts"]["cleared"] == 1
+
+    def test_first_profile_with_old_workouts(self) -> None:
+        """Loads computed before any profile are protected too."""
+        self.repo.profiles.clear()
+
+        refused = self._put(load_method="rpe")
+
+        assert refused.status_code == 409
+        assert self.repo.profiles == {}
+        assert self._put().status_code == 200  # the same method: no change
 
 
 class TestAccess:

@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 V011 before starting the API** (command in the README, *Database and migrations*): without it, the
 training sessions cannot be read. No reprocessing. Open the feature `training.sessions`.
 
+### Changed — sports profile and training loads (#70)
+
+* `PUT /v1/me/profile?recalculate=true`: the load method and the main measurement are no longer
+  locked by the first workout. All the loads are computed again with the profile, in the same
+  transaction.
+* `409 recalculation_required` now means « existing loads would change »: it gives the number of
+  `workouts` concerned, and also applies to `hr_max`, `hr_rest` and `sex`. Changes without effect
+  on existing loads are saved directly, and complete the pending ones.
+
 ### Added — workouts (#59)
 
 * `/v1/workouts`: create, list (sport, period, pending), read, change and delete one's workouts.

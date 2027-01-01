@@ -4,8 +4,9 @@ Rules added to cardiolab's storage:
 
 * the estimated HRmax is never stored: it follows the age, and cannot be
   mistaken for a measured value;
-* the main measurement and the load method apply to every training session:
-  they change freely while there is none, then only with a recalculation.
+* the load method, the main measurement, the heart rates and the sex apply to
+  every training session: changing one computes all the loads again, in the
+  same transaction, after a confirmation if existing loads change.
 
 The functions take an open ``HRVRepository``; leaving its ``with`` block
 commits.
@@ -17,6 +18,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from cardiolab.analytics.hr_max import round_bpm
+from cardiolab.database import recompute_training_loads
 from cardiolab.database.repository import HRVRepository
 from cardiolab.protocols.vo2max import tanaka_hr_max
 
@@ -24,8 +26,26 @@ PROVIDED = "provided"
 TANAKA = "tanaka"
 
 
+# What ``session_load`` reads in the profile
+_LOAD_FIELDS = ("load_method", "primary_protocol", "hr_max", "hr_rest", "sex")
+
+
+@dataclass(frozen=True)
+class LoadsEffect:
+    """What a new profile does to the existing loads, in number of workouts."""
+
+    total: int  # every workout, with or without a load
+    changed: int
+    cleared: int  # the new method lacks a value: pending
+
+
 class RecalculationRequiredError(Exception):
-    """The change would make the stored training loads inconsistent."""
+    """Existing training loads would change: the user must confirm."""
+
+    def __init__(self, effect: LoadsEffect) -> None:
+        """Keep the effect of the change, to show it."""
+        super().__init__("Existing training loads would change")
+        self.effect = effect
 
 
 @dataclass(frozen=True)
@@ -73,11 +93,26 @@ def load_profile(repo: HRVRepository, user_id: str) -> Profile | None:
     )
 
 
-def needs_recalculation(current: ProfileValues, new: ProfileValues) -> bool:
-    """Tell whether stored training loads would no longer match the profile."""
-    return (current.primary_protocol, current.load_method) != (
-        new.primary_protocol,
-        new.load_method,
+def affects_loads(current: ProfileValues, new: ProfileValues) -> bool:
+    """Tell whether a training load may depend on what changes."""
+    return any(getattr(current, name) != getattr(new, name) for name in _LOAD_FIELDS)
+
+
+def _stored_loads(repo: HRVRepository, user_id: str) -> dict[str, float | None]:
+    return {
+        row["activity_id"]: row["trimp"] for row in repo.load_training_sessions(user_id)
+    }
+
+
+def _effect(
+    before: dict[str, float | None], after: dict[str, float | None]
+) -> LoadsEffect:
+    """Count what happens to the loads that existed."""
+    known = [(load, after[key]) for key, load in before.items() if load is not None]
+    return LoadsEffect(
+        total=len(before),
+        changed=sum(new is not None and new != old for old, new in known),
+        cleared=sum(new is None for _, new in known),
     )
 
 
@@ -94,20 +129,33 @@ def hr_max_source(current: Profile | None, new_hr_max: int | None) -> str | None
     return PROVIDED
 
 
-def save_profile(repo: HRVRepository, user_id: str, new: ProfileValues) -> Profile:
-    """Create or replace the profile and return it.
+def save_profile(
+    repo: HRVRepository, user_id: str, new: ProfileValues, *, recalculate: bool = False
+) -> Profile:
+    """Create or replace the profile, update the training loads and return it.
+
+    The loads are computed again when something they depend on changes, so that
+    the whole history uses the same method and values. Loads that were pending
+    may be completed without asking; replacing or clearing an existing one
+    needs ``recalculate``. Call it under ``user_lock``.
 
     Raises:
-        RecalculationRequiredError: The main measurement or the load method
-            changes while the user has training sessions; nothing is written.
+        RecalculationRequiredError: An existing load would change or be
+            cleared, without ``recalculate``. **The caller must let it leave
+            the repository's** ``with`` **block**, which rolls everything back.
 
     """
     current = load_profile(repo, user_id)
-    before = current.values if current else ProfileValues()
-    if needs_recalculation(before, new) and repo.load_training_sessions(user_id):
-        raise RecalculationRequiredError
     saved = Profile(new, stored_hr_max_source=hr_max_source(current, new.hr_max))
     repo.save_user_profile(
         user_id, **vars(new), hr_max_source=saved.stored_hr_max_source
     )
+    if current is not None and not affects_loads(current.values, new):
+        return saved
+    before = _stored_loads(repo, user_id)
+    if before:
+        recompute_training_loads(repo, user_id)
+        effect = _effect(before, _stored_loads(repo, user_id))
+        if not recalculate and (effect.changed or effect.cleared):
+            raise RecalculationRequiredError(effect)
     return saved
