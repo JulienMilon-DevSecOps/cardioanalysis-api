@@ -20,6 +20,7 @@ Cette documentation est en français. Le [README](../README.md) et le
 | [04 Profil sportif](specs/04_profil-sportif.md) | `PRF` | Mesure principale, méthode de charge, données physiques | validée |
 | [05 Import et mesures](specs/05_import-et-mesures.md) | `IMP` | Aperçu, import (dont Garmin), liste, détail, suppression, export CSV et graphiques des mesures | validée |
 | [06 Forme](specs/06_forme.md) | `FOR` | Normale personnelle, score du jour et historique, stabilité | validée |
+| [07 Entraînement](specs/07_entrainement.md) | `ENT` | Liste des sports ; séances et charge à venir | en cours |
 
 ### Comment les lire
 

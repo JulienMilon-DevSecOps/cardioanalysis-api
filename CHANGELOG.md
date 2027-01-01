@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — sports reference (#58)
+
+* `GET /v1/reference/sports`: the sports of cardiolab and their families, in display order, with
+  a stable code, French and English labels and a chart colour. Approved account, no feature to
+  open.
+
 ## [0.5.0] - 2026-12-31
 
 **Upgrading from 0.4.1**: no migration and no reprocessing. cardiolab 0.16.0 is required

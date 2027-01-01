@@ -102,6 +102,7 @@ cardioanalysis-api/
 │   │   ├── auth.py           #   /v1/me (read, update, onboarding, delete)
 │   │   ├── profile.py        #   PUT /v1/me/profile
 │   │   ├── imports.py        #   /v1/imports (preview, then import)
+│   │   ├── reference.py      #   /v1/reference (sports)
 │   │   ├── consents.py       #   /v1/me/consents
 │   │   ├── beta_survey.py    #   /v1/me/beta-survey
 │   │   ├── features.py       #   /v1/me/features, /v1/admin/features
@@ -123,6 +124,7 @@ cardioanalysis-api/
 │   │   ├── profile.py        #   Sports profile: estimated HRmax, locked choices
 │   │   ├── imports.py        #   Recording files: reading, refusals, preview
 │   │   ├── measurements.py   #   Measurements: analysis, storage, scores of the next days
+│   │   ├── sports.py         #   Sports reference, from cardiolab
 │   │   ├── consents.py       #   Consent rules and history
 │   │   ├── settings.py       #   app_settings table
 │   │   ├── beta_survey.py    #   Beta survey: versioned questions, answers
@@ -527,6 +529,27 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **`state`** places the 7-day mean against the usual range (`band`): `coping` above, `normal` inside, `maladaptation` below, `overreaching_risk` below with a variation over `cv_threshold`. These are codes, not a diagnosis: the site writes the text.
 - **Not enough measurements**: `state` is `null`, like the missing values. It takes `min_count_7d` measurements in the last 7 days and `min_band_count` in the 28 days before them: the 13th measurement when measuring every day.
 - **Its own feature**, `readiness.stability`, to be opened besides `readiness`.
+
+### Reference lists
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| GET    | `/v1/reference/sports` | approved | Sports a workout can have, and their families |
+
+Rules `ENT` in [docs/specs/07](docs/specs/07_entrainement.md). Extract:
+
+```json
+{
+  "families": [{"code": "endurance", "label_fr": "Endurance", "label_en": "Endurance"}],
+  "sports": [{
+    "code": "running", "label_fr": "Course à pied", "label_en": "Running",
+    "family": "endurance", "color": "#e74c3c"
+  }]
+}
+```
+
+- **The list of cardiolab**, in display order, `other` last. `code` is stable: it is the value to send with a workout.
+- No personal data and no feature to open.
 
 ### Administration
 
