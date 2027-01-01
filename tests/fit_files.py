@@ -53,6 +53,7 @@ def fit_file(
     hr: int = 60,
     duration: int | None = None,
     step: int = 10,
+    timer: float | None = None,
 ) -> bytes:
     """Return a FIT activity holding ``rr_ms`` (ms) as beat intervals.
 
@@ -65,6 +66,7 @@ def fit_file(
         hr: Heart rate of every record; 0 for none.
         duration: Seconds; by default that of the beats, or 10 minutes.
         step: Seconds between two records.
+        timer: Time of the watch's timer, in seconds; ``None`` for none.
 
     """
     body = _definition(0, 0, [(0, 1, _ENUM), (4, 4, _UINT32)])
@@ -84,9 +86,11 @@ def fit_file(
             chunk += [_NO_INTERVAL] * (_HRV_PER_MESSAGE - len(chunk))
             body += struct.pack(f"<B{_HRV_PER_MESSAGE}H", 2, *chunk)
     if sport is not None:
-        body += _definition(3, 18, [(253, 4, _UINT32), (5, 1, _ENUM), (6, 1, _ENUM)])
+        fields = [(253, 4, _UINT32), (5, 1, _ENUM), (6, 1, _ENUM), (8, 4, _UINT32)]
+        body += _definition(3, 18, fields)
         end = _stamp(start) + int(duration)
-        body += struct.pack("<BIBB", 3, end, SPORTS[sport], 0)
+        active = 0xFFFFFFFF if timer is None else round(timer * 1000)
+        body += struct.pack("<BIBBI", 3, end, SPORTS[sport], 0, active)
     header = struct.pack("<BBHI4s", 14, 0x20, 2132, len(body), b".FIT")
     header += struct.pack("<H", _crc(header))
     data = header + body

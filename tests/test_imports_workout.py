@@ -92,6 +92,12 @@ class TestRecorded:
             "banister", 55, hr_mean=138.5, hr_max=188, hr_rest=52
         )
 
+    def test_without_the_pauses(self, client: TestClient, user_id: str) -> None:
+        """One hour out, 45 minutes of it on the watch's timer."""
+        content = fit_file([], sport="running", duration=3600, timer=2700)
+
+        assert _import(client, user_id, content).json()["duration_min"] == 45
+
     def test_without_heart_rate(self, client: TestClient, user_id: str) -> None:
         """Recorded, pending."""
         body = _import(client, user_id, fit_file([], sport="cycling", hr=0)).json()

@@ -52,14 +52,15 @@ from app.services.profile import (
 from app.services.series import measurement_series
 from app.services.training_load import daily_loads, load_state, weekly_loads
 from app.services.workouts import (
+    Workout,
     WorkoutExistsError,
     WorkoutImportedError,
     create_workout,
     delete_workout,
     describe_workouts,
+    detail_workout,
     import_workout,
     list_workouts,
-    load_workout,
     update_workout,
 )
 
@@ -586,6 +587,10 @@ def _workout(day: date, **fields: object) -> dict:
     }
 
 
+def _stored(repo: HRVRepository, user_id: str, workout_id: str) -> Workout:
+    return detail_workout(repo, user_id, workout_id).workout
+
+
 def test_workout_life(repo: HRVRepository) -> None:
     """Created, pending, computed by the import, changed, deleted; two accounts."""
     user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
@@ -607,29 +612,29 @@ def test_workout_life(repo: HRVRepository) -> None:
 
     for i, day in enumerate(days[:2]):
         _import(repo, user_id, day, seed=i)
-    found = load_workout(repo, user_id, workout_id)
+    found = _stored(repo, user_id, workout_id)
     score = repo.load_features_for_date(user_id, str(days[0])).score
     assert found.load.load == session_load("hrv", 60, readiness=score)
     assert found.load.missing == []
-    assert load_workout(repo, other, theirs.row["activity_id"]) == theirs
+    assert _stored(repo, other, theirs.row["activity_id"]) == theirs
 
     moved = update_workout(
         repo, user_id, workout_id, {"date": days[1], "duration_min": 30.0, "rpe": 4}
     )
     score = repo.load_features_for_date(user_id, str(days[1])).score
-    assert moved == load_workout(repo, user_id, workout_id)
+    assert moved == _stored(repo, user_id, workout_id)
     assert (moved.row["date"], moved.row["rpe"]) == (str(days[1]), 4)
     assert moved.load.load == session_load("hrv", 30, readiness=score)
     report = recompute_training_loads(repo, user_id, dry_run=True)
     assert report.changed == 0
 
     for change in (
-        load_workout(repo, other, workout_id),
+        detail_workout(repo, other, workout_id),
         update_workout(repo, other, workout_id, {"rpe": 9}),
         delete_workout(repo, other, workout_id),
     ):
         assert not change
-    assert load_workout(repo, user_id, workout_id) == moved
+    assert _stored(repo, user_id, workout_id) == moved
     assert delete_workout(repo, user_id, workout_id)
     assert list_workouts(repo, user_id) == []
     assert len(list_workouts(repo, other)) == 1
@@ -699,6 +704,31 @@ def test_training_load(repo: HRVRepository) -> None:
     assert method == "banister"
     assert 0 < changed[0].load < 300
     assert daily_loads(repo, other, start, start)[1][0].load == 60
+
+
+def test_workout_detail(repo: HRVRepository) -> None:
+    """Explained with the stored score; effect read from the curves; own only."""
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    day = date(2026, 1, 2)
+    save_profile(repo, user_id, ProfileValues())
+    create_workout(repo, user_id, _workout(day - timedelta(days=1)))
+    for offset in range(2):
+        _import(repo, user_id, day + timedelta(days=offset), seed=offset)
+    workout_id = create_workout(repo, user_id, _workout(day)).row["activity_id"]
+
+    found = detail_workout(repo, user_id, workout_id)
+
+    assert found.matches_load
+    assert found.explanation.inputs["duration_min"] == 60
+    assert found.explanation.load == pytest.approx(found.workout.load.load)
+    state = load_state(repo, user_id, day).state
+    assert (found.effect.after.atl, found.effect.after.ctl) == (state.atl, state.ctl)
+    assert found.effect.before.atl == 0  # the day before is pending
+    _, scores = readiness_history(
+        repo, user_id, day, day + timedelta(days=1), components=False
+    )
+    assert [s.day for s in scores] == [day, day + timedelta(days=1)]
+    assert detail_workout(repo, other, workout_id) is None
 
 
 def test_workout_list(repo: HRVRepository) -> None:
