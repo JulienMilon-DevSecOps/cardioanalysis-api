@@ -50,6 +50,7 @@ from app.services.profile import (
     save_profile,
 )
 from app.services.series import measurement_series
+from app.services.training_load import daily_loads, load_state, weekly_loads
 from app.services.workouts import (
     WorkoutExistsError,
     WorkoutImportedError,
@@ -666,6 +667,38 @@ def test_imported_workout(repo: HRVRepository) -> None:
 
     assert delete_workout(repo, user_id, found.row["activity_id"])
     assert add(user_id, allow_duplicate=True).row["start_time"] == start
+
+
+def test_training_load(repo: HRVRepository) -> None:
+    """60 days from the real tables; per account; follows a change of method."""
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    start, end = date(2026, 1, 1), date(2026, 3, 1)
+    rpe = ProfileValues(load_method="rpe")
+    for user in (user_id, other):
+        save_profile(repo, user, rpe)
+    for offset in range(0, 60, 2):
+        day = start + timedelta(days=offset)
+        create_workout(repo, user_id, _workout(day, rpe=5, hr_mean=140.0))
+    create_workout(repo, other, _workout(start, rpe=1))
+
+    method, days = daily_loads(repo, user_id, start, end)
+    assert (method, len(days)) == ("rpe", 60)
+    assert [d.load for d in days] == [300.0, 0.0] * 30
+    assert days[-1].zone is not None
+    found = load_state(repo, user_id, end)
+    assert found.state == days[-1]
+    assert (found.history_days, found.last_7_days.load) == (60, 900.0)
+    _, weeks = weekly_loads(repo, user_id, start, end)
+    assert sum(w.total.load for w in weeks) == 9000
+    assert all(set(w.by_sport) == {"running"} for w in weeks)
+    assert load_state(repo, other, end).last_7_days.sessions == 0
+
+    banister = ProfileValues(load_method="banister", hr_max=188, hr_rest=52)
+    save_profile(repo, user_id, banister, recalculate=True)
+    method, changed = daily_loads(repo, user_id, start, end)
+    assert method == "banister"
+    assert 0 < changed[0].load < 300
+    assert daily_loads(repo, other, start, start)[1][0].load == 60
 
 
 def test_workout_list(repo: HRVRepository) -> None:

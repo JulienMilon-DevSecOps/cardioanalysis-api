@@ -104,6 +104,8 @@ cardioanalysis-api/
 │   │   ├── imports.py        #   /v1/imports (preview, then import)
 │   │   ├── workouts.py       #   /v1/workouts
 │   │   ├── workout_views.py  #   Answers shared by workouts and imports
+│   │   ├── training_load.py  #   /v1/training-load
+│   │   ├── periods.py        #   Days and periods asked for, shared
 │   │   ├── reference.py      #   /v1/reference (sports)
 │   │   ├── consents.py       #   /v1/me/consents
 │   │   ├── beta_survey.py    #   /v1/me/beta-survey
@@ -127,6 +129,7 @@ cardioanalysis-api/
 │   │   ├── imports.py        #   Recording files: reading, refusals, preview
 │   │   ├── measurements.py   #   Measurements: analysis, storage, scores of the next days
 │   │   ├── workouts.py       #   Workouts: storage, load, missing data
+│   │   ├── training_load.py  #   Fatigue, fitness, freshness, totals
 │   │   ├── sports.py         #   Sports reference, from cardiolab
 │   │   ├── consents.py       #   Consent rules and history
 │   │   ├── settings.py       #   app_settings table
@@ -570,6 +573,35 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Duplicates.** Same date, sport and duration → `409 workout_exists`, with the recorded one in `workout`. Send again with `allow_duplicate=true` once the user has confirmed.
 - **PATCH.** `null` clears `hr_mean`, `rpe` or `notes`, never the required fields.
 
+### Training load
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| GET    | `/v1/training-load?from=&to=` | approved + `training.sessions` | Load, fatigue, fitness and freshness, day by day, over 366 days at most |
+| GET    | `/v1/training-load/summary?date=` | approved + `training.sessions` | State of a day, trend, totals of the last 7 days |
+| GET    | `/v1/training-load/weekly?from=&to=` | approved + `training.sessions` | Totals per week, overall and per sport |
+
+Rules `ENT` in [docs/specs/07](docs/specs/07_entrainement.md). Everything is computed by cardiolab when it is read, from the whole history, and is not rounded.
+
+```json
+{
+  "date": "2027-01-04", "load_method": "rpe",
+  "state": {
+    "date": "2027-01-04", "load": 300.0, "atl": 161.2, "ctl": 129.7, "tsb": -31.5,
+    "form_pct": -24.3, "zone": "neutral"
+  },
+  "ctl_trend": "increasing", "history_days": 60, "min_history_days": 42,
+  "last_7_days": {"load": 1200.0, "duration_min": 240.0, "sessions": 4, "pending": 0}
+}
+```
+
+- **State of a day**: `load`, `atl` (fatigue), `ctl` (fitness), `tsb` (freshness, `ctl` - `atl`), `form_pct` (`tsb` in % of `ctl`) and its `zone`: `fresh_detraining`, `optimal`, `neutral`, `accumulated_fatigue`, `overload`. `form_pct` and `zone` are `null` during the first 42 days of the history.
+- **Curves**: `{"load_method", "zones", "items"}`, one state per day, rest days included, from the first workout up to `to`. `zones` gives the value each zone is above (`null` for the lowest).
+- **Summary**: `date` is the user's own day, today in UTC by default. Without any workout, `state` is `null`; `ctl_trend` is `null` under 8 days of history.
+- **Weeks**: `{"load_method", "items"}`, each with `week_start` (Monday), `week_end`, `total` and `by_sport`. The weeks of `from` and `to` are complete.
+- **Pending workouts** count in `duration_min` and `sessions`, not in the loads: the curves are then too low.
+- `to` or `date` in the future → `422 future_date`.
+
 ### Reference lists
 
 | Method | Endpoint | Access | Description |
@@ -658,9 +690,9 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | `Host` header not in `ALLOWED_HOSTS` | 400 | `invalid_host` |
 | Request body over 64 KB, outside `/v1/imports` | 413 | `request_too_large` (+ `max_size_kb`) |
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
-| Importing, or recording a workout, with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
+| Importing, or recording a workout, with a future date; training load up to a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
 | File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; workout sent as a measurement | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
-| Measurements, workouts, readiness and stability: `from` after `to`; readiness or stability over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
+| Measurements, workouts, readiness, stability and training load: `from` after `to`; readiness, stability or training load over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |

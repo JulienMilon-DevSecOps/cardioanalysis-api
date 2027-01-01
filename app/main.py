@@ -37,6 +37,7 @@ from app.routers import (
     public_registration_router,
     public_waitlist_router,
     reference_router,
+    training_load_router,
     workouts_router,
 )
 
@@ -110,6 +111,7 @@ app.include_router(imports_router, prefix=API_V1_PREFIX)
 app.include_router(measurements_router, prefix=API_V1_PREFIX)
 app.include_router(fitness_router, prefix=API_V1_PREFIX)
 app.include_router(workouts_router, prefix=API_V1_PREFIX)
+app.include_router(training_load_router, prefix=API_V1_PREFIX)
 app.include_router(reference_router, prefix=API_V1_PREFIX)
 app.include_router(consents_router, prefix=API_V1_PREFIX)
 app.include_router(beta_survey_router, prefix=API_V1_PREFIX)
