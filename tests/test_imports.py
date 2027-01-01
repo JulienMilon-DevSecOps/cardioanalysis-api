@@ -115,6 +115,7 @@ class TestPreview:
             "n_beats": 330,
             "duration_sec": round(sum(_beats(330)) / 1000, 1),
             "quality": {"grade": "good", "artifact_pct": 0.0},
+            "workout": None,
         }
 
     def test_csv_file(self, client: TestClient, user_id: str) -> None:

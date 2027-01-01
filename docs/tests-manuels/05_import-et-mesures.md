@@ -168,7 +168,7 @@ apercu "$REPOS1" | grep -o '"format":"[a-z_]*"'   # IMP-01 : rr_text, import.pol
 fonctionnalite import.garmin_fit true
 apercu "$FIT/repos.fit"                      # IMP-04, 49, 52 : 200, garmin_fit, resting, date 2026-01-15
 apercu "$FIT/test.fit" | grep -o '"suggested_type":"[a-z]*"'   # IMP-49 : orthostatic
-apercu "$FIT/course.fit" | grep -o '"suggested_type":"[a-z]*"\|"n_beats":[0-9]*'   # IMP-50 : workout, 330
+apercu "$FIT/course.fit" | grep -o '"suggested_type":"[a-z]*"\|"n_beats":[0-9]*'   # IMP-50 : workout, 0
 apercu "$FIT/velo.fit"                       # IMP-50 : 200, workout, n_beats 0, quality null
 apercu "$FIT/sans-rr.fit"                    # IMP-51 : 422 no_rr_intervals
 apercu "$FIT/abime.fit"                      # IMP-54 : 422 unreadable_file

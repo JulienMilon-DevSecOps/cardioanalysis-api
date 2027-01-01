@@ -27,7 +27,7 @@ from cardiolab.database.repository import HRVRepository
 
 from app.services.profile import ProfileValues, load_profile
 
-MANUAL = "manual"
+MANUAL, FROM_FILE = "manual", "file"
 _LONG_AGO = datetime.min.replace(tzinfo=UTC)
 
 
@@ -41,6 +41,15 @@ class WorkoutExistsError(Exception):
     def __init__(self, existing: Workout) -> None:
         """Keep the recorded workout, to show it."""
         super().__init__("The same workout is already recorded")
+        self.existing = existing
+
+
+class WorkoutImportedError(Exception):
+    """The same file is already recorded; confirming does not change that."""
+
+    def __init__(self, existing: Workout) -> None:
+        """Keep the recorded workout, to show it."""
+        super().__init__("This file has already been imported")
         self.existing = existing
 
 
@@ -200,12 +209,64 @@ def create_workout(
         ):
             if row["duration_min"] == values["duration_min"]:
                 raise WorkoutExistsError(_with_loads(repo, user_id, [row])[0])
+    return _record(repo, user_id, profile, values, source=MANUAL)
+
+
+def import_workout(
+    repo: HRVRepository,
+    user_id: str,
+    values: dict,
+    *,
+    start_time: datetime,
+    hr_peak: float | None,
+    allow_duplicate: bool = False,
+) -> Workout:
+    """Record a workout read from a file, with its load.
+
+    Raises:
+        ProfileRequiredError: The user has no profile.
+        WorkoutImportedError: A workout already starts at ``start_time``.
+        WorkoutExistsError: A workout without a start time (entered by hand)
+            has the same date and sport, without ``allow_duplicate``. Its
+            duration is never exactly the one of the file, so it is not
+            compared. Nothing is written in these cases.
+
+    """
+    profile = _profile(repo, user_id)
+    for row in repo.load_training_sessions(user_id):
+        if row["start_time"] == start_time:
+            raise WorkoutImportedError(_with_loads(repo, user_id, [row])[0])
+    if not allow_duplicate:
+        day = values["date"]
+        for row in list_workouts(
+            repo, user_id, sport=values["sport_type"], first=day, last=day
+        ):
+            if row["start_time"] is None:
+                raise WorkoutExistsError(_with_loads(repo, user_id, [row])[0])
+    return _record(
+        repo,
+        user_id,
+        profile,
+        values,
+        source=FROM_FILE,
+        start_time=start_time,
+        hr_peak=hr_peak,
+    )
+
+
+def _record(
+    repo: HRVRepository,
+    user_id: str,
+    profile: ProfileValues,
+    values: dict,
+    **origin: object,
+) -> Workout:
     computed = _compute(repo, user_id, profile, values)
     workout_id = repo.save_training_session(
         user_id,
         **{**values, "date": values["date"].isoformat()},
         trimp=computed.load,
-        source=MANUAL,
+        **origin,
     )
     return Workout(repo.load_training_session(user_id, workout_id), computed)
 

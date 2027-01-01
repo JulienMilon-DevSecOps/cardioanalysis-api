@@ -36,7 +36,7 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 |---|---|---|
 | **IMP-04** | Trois formats sont acceptés : un texte avec un intervalle RR par ligne, un CSV avec une colonne RR, et un fichier `.fit` (Garmin et applications d'entraînement). Le format est reconnu d'après le contenu, pas d'après l'extension. | auto, manuel |
 | **IMP-05** | La taille maximale est de 10 Mo par défaut. Au-delà, la réception s'arrête sans lire la suite. | auto, manuel |
-| **IMP-06** | Un fichier de plus de 10 000 lignes ou de 10 000 battements est refusé, soit environ 2 h 30 au repos, quel que soit son format. Pour un `.fit`, les battements sont comptés pendant la lecture, avant toute analyse (type, phases, qualité). | auto, manuel |
+| **IMP-06** | Un fichier de plus de 10 000 lignes ou de 10 000 battements est refusé, soit environ 2 h 30 au repos, quel que soit son format. Pour un `.fit`, les battements sont comptés pendant la lecture, avant toute analyse (type, phases, qualité). Une séance n'est pas concernée (IMP-64). | auto, manuel |
 | **IMP-07** | Le fichier n'est jamais conservé, même après une erreur. Son nom n'est ni enregistré, ni journalisé, ni renvoyé. | auto, manuel |
 
 ### Fichiers Garmin (.fit)
@@ -44,12 +44,24 @@ effacer une mesure par erreur, et sans que son fichier soit conservé.
 | Règle | Description | Vérifiée par |
 |---|---|---|
 | **IMP-49** | Un fichier `.fit` est accepté s'il contient les intervalles RR, que la montre n'enregistre qu'avec l'option VFC activée. Il se traite ensuite comme les autres formats : au repos ou test orthostatique. | auto, manuel |
-| **IMP-50** | Une séance, c'est-à-dire une activité avec un sport (course, vélo, natation…), est reconnue par l'aperçu, mais l'import la refuse : les séances arrivent en 0.6.0. Une activité sans sport précis (« autre », respiration) est jugée sur ses battements. | auto, manuel |
+| **IMP-50** | Une activité avec un sport (course, vélo, natation…) est une **séance**. L'aperçu la reconnaît, même si cardiolab ne connaît pas ce sport. Elle s'enregistre comme une séance (IMP-61), jamais comme une mesure. Une activité sans sport précis (« autre », respiration) est jugée sur ses battements. | auto, manuel |
 | **IMP-51** | Un `.fit` sans intervalles RR, qui n'est pas une séance, est refusé avec son propre code, pour que le site explique le réglage de la montre. | auto, manuel |
 | **IMP-52** | La date proposée est celle du début de l'activité, en temps universel. Le sportif la confirme. | auto, manuel |
 | **IMP-53** | Un `.fit` est limité à 1 Mo, car sa lecture est lente : environ 5 secondes par Mo. Une mesure de 30 minutes en fait moins de 100 Ko. Les fichiers `.fit` sont lus un à la fois : une demande attend au plus 10 secondes, puis l'API répond « occupé » avec le délai à respecter, et le site réessaie. | auto, manuel |
 | **IMP-54** | Un `.fit` abîmé, tronqué ou d'un type inattendu est refusé avec un code, jamais avec une erreur du serveur. | auto, manuel |
 | **IMP-55** | La fonctionnalité `import.garmin_csv` est supprimée : un CSV Garmin a une colonne RR et relève de `import.polar`. | auto, manuel |
+
+### Séances (.fit)
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **IMP-61** | Une séance s'importe avec son propre envoi. Il faut les accords obligatoires et deux fonctionnalités ouvertes : `import.garmin_fit` et `training.sessions`. | auto |
+| **IMP-62** | L'aperçu donne l'heure de début (temps universel), le sport, la durée et la fréquence cardiaque moyenne. Le sportif peut corriger le sport, la durée et la fréquence, ajouter son effort et des notes. Le **jour** est envoyé par le site, car le fichier ne connaît pas l'heure locale. | auto |
+| **IMP-63** | La durée va du premier au dernier point du fichier : une pause peut y être comptée. Une fréquence impossible (hors de 30 à 250) est ignorée. Une durée nulle ou de plus de 24 h est refusée, sauf si le sportif envoie la bonne. | auto |
+| **IMP-64** | Les battements d'une séance ne sont pas utilisés : leur nombre n'est pas limité. La taille du fichier le reste (IMP-53), soit environ 6 h de séance. | auto |
+| **IMP-65** | Un même fichier ne s'importe **qu'une fois**, reconnu à son heure de début, même si la séance a changé de jour. Une fois la séance supprimée, il peut l'être à nouveau. | auto |
+| **IMP-66** | Si une séance sans heure de début, donc saisie à la main, existe le même jour pour le même sport, l'import demande une confirmation. La durée n'est pas comparée : elle ne serait jamais exactement la même. | auto |
+| **IMP-67** | Le fichier n'est pas conservé, ni sa courbe. La fréquence la plus haute tenue 5 secondes est gardée, pour la future fréquence maximale observée. | auto |
 
 ### Aperçu
 
@@ -148,9 +160,12 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 | Format inconnu ou non accepté | 422 | `unsupported_format` | IMP-04 |
 | Fichier vide ou abîmé | 422 | `unreadable_file` | IMP-04 |
 | Aucun intervalle RR | 422 | `no_rr_intervals` | IMP-04, IMP-51 |
-| Séance (activité avec un sport) | 422 | `workout_not_supported` | IMP-50 |
-| Trop de lignes ou de battements | 422 | `recording_too_long` | IMP-06, IMP-14 |
-| Trop court | 422 | `recording_too_short` | IMP-14 |
+| Séance envoyée comme une mesure | 422 | `workout_not_supported` | IMP-50 |
+| Séance d'un fichier déjà importé ; `workout` la donne | 409 | `workout_already_imported` | IMP-65 |
+| Séance déjà saisie à la main, à confirmer ; `workout` la donne | 409 | `workout_exists` | IMP-66 |
+| Profil sportif absent, pour une séance | 409 | `profile_required` | ENT-13 |
+| Trop de lignes ou de battements ; séance de plus de 24 h | 422 | `recording_too_long` | IMP-06, IMP-14, IMP-63 |
+| Trop court, ou séance sans durée | 422 | `recording_too_short` | IMP-14, IMP-63 |
 | Lecteur `.fit` occupé plus de 10 s (`Retry-After`) | 503 | `import_busy` | IMP-53 |
 | Lever non trouvé, ou phase trop courte | 422 | `phases_not_detected` | IMP-25, IMP-26 |
 | Signal inexploitable | 422 | `unusable_signal` | IMP-15 |
@@ -168,14 +183,13 @@ Le site choisit son message d'après le code, jamais d'après le texte de l'API.
 
 - Fichiers HRV4Training : en attente. Les exports décrits ne contiennent que des indicateurs, sans intervalles RR (issue #5).
 - Import de plusieurs jours en une fois : à étudier à partir d'un export qui contient les intervalles RR.
-- Enregistrement des séances Garmin : version 0.6.0.
 - Date locale d'une activité `.fit` : le fichier donne l'heure universelle, le sportif corrige la date si besoin.
 - Test orthostatique en deux fichiers, un par position.
 - Historique et comparaison des tests orthostatiques : version 0.8.0.
 - Images des graphiques : l'API ne renvoie que les points. Le site en fait des graphiques interactifs, avec les valeurs au survol.
-- Graphiques des séances d'entraînement : version 0.6.0.
+- Courbe de fréquence cardiaque d'une séance, dérive, récupération : version 0.8.0.
 - Choix de la méthode du spectre : celle de l'analyse (Lomb-Scargle).
 - Autres protocoles (cohérence, récupération…) : version 0.8.0.
 - Heure de la mesure : la base ne garde que la date.
-- Séances d'entraînement : version 0.6.0.
+- Saisie et charge des séances : spec [07](07_entrainement.md).
 - Apple Santé : reporté.

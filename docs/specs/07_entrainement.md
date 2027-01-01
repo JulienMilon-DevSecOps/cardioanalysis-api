@@ -63,4 +63,5 @@ dans une liste commune au site et à l'application mobile.
 
 - Ajouter ses propres sports.
 - Recalcul de toutes les charges quand le profil change : spec [04](04_profil-sportif.md), `PRF-07`.
-- Import d'un fichier de séance, fatigue et forme de fond : issues suivantes de la 0.6.0.
+- Import d'un fichier de séance : spec [05](05_import-et-mesures.md), `IMP-61` à `IMP-67`.
+- Fatigue et forme de fond : issues suivantes de la 0.6.0.

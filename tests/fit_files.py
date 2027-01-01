@@ -22,7 +22,7 @@ _HRV_PER_MESSAGE = 5
 _NO_INTERVAL = 0xFFFF
 
 # Sports of the FIT profile (``sport`` enum)
-SPORTS = {"generic": 0, "running": 1, "cycling": 2, "training": 10}
+SPORTS = {"generic": 0, "running": 1, "cycling": 2, "training": 10, "rock_climbing": 31}
 
 START = datetime(2026, 1, 15, 6, 30, tzinfo=UTC)
 
@@ -50,6 +50,9 @@ def fit_file(
     sport: str | None = None,
     start: datetime = START,
     records: bool = True,
+    hr: int = 60,
+    duration: int | None = None,
+    step: int = 10,
 ) -> bytes:
     """Return a FIT activity holding ``rr_ms`` (ms) as beat intervals.
 
@@ -58,16 +61,20 @@ def fit_file(
         sport: Key of :data:`SPORTS` for a ``session`` message, ``None`` for
             none.
         start: Start of the activity (UTC).
-        records: Write the 1-per-10-s ``record`` messages of an activity.
+        records: Write the ``record`` messages of an activity.
+        hr: Heart rate of every record; 0 for none.
+        duration: Seconds; by default that of the beats, or 10 minutes.
+        step: Seconds between two records.
 
     """
     body = _definition(0, 0, [(0, 1, _ENUM), (4, 4, _UINT32)])
     body += struct.pack("<BBI", 0, 4, _stamp(start))  # file_id: activity
-    duration = sum(rr_ms) / 1000.0 if rr_ms else 600.0
+    if duration is None:
+        duration = sum(rr_ms) / 1000.0 if rr_ms else 600
     if records:
         body += _definition(1, 20, [(253, 4, _UINT32), (3, 1, _UINT8)])
-        for second in range(0, int(duration) + 1, 10):
-            body += struct.pack("<BIB", 1, _stamp(start) + second, 60)
+        for second in range(0, int(duration) + 1, step):
+            body += struct.pack("<BIB", 1, _stamp(start) + second, hr)
     if rr_ms:
         size = 2 * _HRV_PER_MESSAGE
         body += _definition(2, 78, [(0, size, _UINT16)])

@@ -103,6 +103,7 @@ cardioanalysis-api/
 │   │   ├── profile.py        #   PUT /v1/me/profile
 │   │   ├── imports.py        #   /v1/imports (preview, then import)
 │   │   ├── workouts.py       #   /v1/workouts
+│   │   ├── workout_views.py  #   Answers shared by workouts and imports
 │   │   ├── reference.py      #   /v1/reference (sports)
 │   │   ├── consents.py       #   /v1/me/consents
 │   │   ├── beta_survey.py    #   /v1/me/beta-survey
@@ -327,6 +328,7 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 |--------|----------|--------|-------------|
 | POST   | `/v1/imports/preview` | approved, feature of the format | Say what a recording file holds (form field `file`). Nothing is recorded |
 | POST   | `/v1/imports` | approved, feature of the format, required agreements given | Analyse and record a measurement (form fields `file`, `protocol`, `date`, `replace`) → `201`, or `200` if it replaced one |
+| POST   | `/v1/imports/workout` | approved, `import.garmin_fit` and `training.sessions`, required agreements given | Record the workout of a FIT file (form fields `file`, `date`, and optionally `sport`, `duration_min`, `hr_mean`, `rpe`, `notes`, `allow_duplicate`) → `201`, as [`/v1/workouts`](#workouts) |
 
 **Preview**
 
@@ -338,7 +340,8 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
   "date": null,
   "n_beats": 330,
   "duration_sec": 297.2,
-  "quality": {"grade": "good", "artifact_pct": 0.0}
+  "quality": {"grade": "good", "artifact_pct": 0.0},
+  "workout": null
 }
 ```
 
@@ -353,9 +356,10 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 **FIT files** (Garmin)
 
 - **RR intervals.** A watch writes them only with HRV logging on and a chest strap. Without them, an activity that is not a workout answers `422 no_rr_intervals`: the front explains the setting.
-- **Workouts.** An activity with a sport (running, cycling…) is described by the preview (`suggested_type` `workout`; `n_beats` 0 and `quality` `null` without RR), and refused by the import: `422 workout_not_supported`. Workouts come in 0.6.0. An activity without a precise sport (`training`, breathing, other) is judged on its beats.
+- **Workouts.** An activity with a sport, known to cardiolab or not, is a workout: `suggested_type` is `workout`, `n_beats` 0 and `quality` `null` (its beats are not used, so their number is not limited), and `workout` gives what to check: `{"start_time": "2026-01-15T06:30:00Z", "sport": "running", "duration_min": 61.5, "hr_mean": 142.0}`. `duration_min` and `hr_mean` are `null` when absent or impossible. Sent as a measurement, it answers `422 workout_not_supported`. An activity without a precise sport (`training`, breathing, other) is judged on its beats.
+- **Importing a workout.** `date` is the user's own day, sent by the site. `sport`, `duration_min` and `hr_mean` replace the values of the file. The duration runs from the first to the last record, pauses included. The same file is accepted once (`409 workout_already_imported`, final); a workout entered by hand with the same date and sport answers `409 workout_exists`, to be confirmed with `allow_duplicate=true`.
 - **Date.** The start of the activity, in UTC: the user confirms it.
-- **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitdecode`, through `cardiolab[garmin]`) takes 4 to 6 s per MB, and a 30-minute measurement is under 100 KB. The 10,000 beats are counted once the file is read, before the quality. One FIT file is read at a time: a request waits 10 s at most, then answers `503 import_busy` with `Retry-After` (the front tries again). A damaged file answers `422 unreadable_file`, never `500`.
+- **Limits.** 1 MB (`413 file_too_large`, `max_size_mb` 1): the reader (`fitdecode`, through `cardiolab[garmin]`) takes 4 to 6 s per MB, and a 30-minute measurement is under 100 KB. For a measurement, the 10,000 beats are counted once the file is read, before the quality. One FIT file is read at a time: a request waits 10 s at most, then answers `503 import_busy` with `Retry-After` (the front tries again). A damaged file answers `422 unreadable_file`, never `500`.
 
 **Import**
 
@@ -647,14 +651,15 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Status change not allowed, on one's own account, or on another administrator | 409 | `invalid_transition` (+ `current_status`), `own_account`, `admin_account` |
 | Workout that does not exist, or of another user | 404 | `workout_not_found` |
 | Recording or changing a workout, or previewing its load, without a sports profile | 409 | `profile_required` |
-| Recording the same workout twice (date, sport, duration), without `allow_duplicate` | 409 | `workout_exists` (+ `workout`) |
+| Recording the same workout twice (date, sport, duration), or importing one already entered by hand (date, sport), without `allow_duplicate` | 409 | `workout_exists` (+ `workout`) |
+| Importing the file of a workout twice | 409 | `workout_already_imported` (+ `workout`) |
 | Profile change that would alter existing training loads, without `recalculate` | 409 | `recalculation_required` (+ `workouts`) |
 | Uploaded file over `IMPORT_MAX_SIZE_MB`, or FIT file over 1 MB | 413 | `file_too_large` (+ `max_size_mb`) |
 | `Host` header not in `ALLOWED_HOSTS` | 400 | `invalid_host` |
 | Request body over 64 KB, outside `/v1/imports` | 413 | `request_too_large` (+ `max_size_kb`) |
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
 | Importing, or recording a workout, with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
-| File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; FIT activity with a sport | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
+| File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; workout sent as a measurement | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
 | Measurements, workouts, readiness and stability: `from` after `to`; readiness or stability over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
