@@ -37,6 +37,7 @@ from app.routers import (
     public_registration_router,
     public_waitlist_router,
     reference_router,
+    workouts_router,
 )
 
 # ── Routers ───────────────────────────────────────────────────────────────────
@@ -108,6 +109,7 @@ app.include_router(profile_router, prefix=API_V1_PREFIX)
 app.include_router(imports_router, prefix=API_V1_PREFIX)
 app.include_router(measurements_router, prefix=API_V1_PREFIX)
 app.include_router(fitness_router, prefix=API_V1_PREFIX)
+app.include_router(workouts_router, prefix=API_V1_PREFIX)
 app.include_router(reference_router, prefix=API_V1_PREFIX)
 app.include_router(consents_router, prefix=API_V1_PREFIX)
 app.include_router(beta_survey_router, prefix=API_V1_PREFIX)

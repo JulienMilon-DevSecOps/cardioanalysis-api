@@ -12,7 +12,7 @@ import pytest
 
 from app.dependencies import get_accounts, get_consents, get_db, get_features
 from app.main import app
-from app.routers import imports, measurements
+from app.routers import imports, measurements, workouts
 from app.services.consents import REQUIRED_CONSENTS, ConsentRecord, ConsentSource
 from app.services.features import FeatureState
 from tests.fakes import (
@@ -43,20 +43,22 @@ def repo(monkeypatch: pytest.MonkeyPatch) -> FakeHRVRepository:
         assert locked
         return fake
 
-    for router in (imports, measurements):
+    for router in (imports, measurements, workouts):
         monkeypatch.setattr(router, "user_lock", lock)
     monkeypatch.setattr(imports, "get_repository", open_locked)
     monkeypatch.setattr(measurements, "get_repository", lambda: fake)
+    monkeypatch.setattr(workouts, "get_repository", lambda: fake)
     return fake
 
 
 @pytest.fixture
 def stores() -> Iterator[tuple]:
-    """Install empty accounts and consents, and the feature open to everyone."""
+    """Install empty accounts and consents, and the features open to everyone."""
     accounts, consents = FakeAccountRepository(), FakeConsentRepository()
     features = FakeFeatureRepository(
         make_feature("import.polar", FeatureState.ALL),
         make_feature("import.garmin_fit", FeatureState.ALL),
+        make_feature("training.sessions", FeatureState.ALL),
     )
     overrides = {
         get_accounts: lambda: accounts,

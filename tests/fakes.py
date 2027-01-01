@@ -1,6 +1,7 @@
 """In-memory stand-ins shared by the unit tests (no database)."""
 
 import smtplib
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -730,10 +731,68 @@ class FakeHRVRepository:
         """Replace the stored row."""
         self.profiles[user_id] = {"user_id": user_id, **fields}
 
+    def load_training_session(self, user_id: str, activity_id: str) -> dict | None:
+        """Return a copy of a session of ``user_id``, or ``None``."""
+        for session in self.sessions.get(user_id, []):
+            if session["activity_id"] == activity_id:
+                return dict(session)
+        return None
+
+    def save_training_session(self, user_id: str, date: str, **fields: object) -> str:
+        """Add a session, with every column cardiolab returns."""
+        activity_id = str(uuid.uuid4())
+        row = dict.fromkeys(
+            (
+                "duration_min",
+                "sport_type",
+                "trimp",
+                "notes",
+                "rpe",
+                "hr_mean",
+                "hr_peak",
+                "hr_peak_optical",
+                "source",
+                "start_time",
+            )
+        )
+        self.sessions.setdefault(user_id, []).append(
+            {
+                "activity_id": activity_id,
+                "date": date,
+                **row,
+                "created_at": datetime.now(UTC),
+                **fields,
+            }
+        )
+        return activity_id
+
+    def delete_training_session(self, user_id: str, activity_id: str) -> bool:
+        """Remove a session of ``user_id``."""
+        before = self.sessions.get(user_id, [])
+        kept = [s for s in before if s["activity_id"] != activity_id]
+        self.sessions[user_id] = kept
+        return len(kept) < len(before)
+
+    def load_readiness_scores(
+        self, user_id: str, protocol: str
+    ) -> dict[str, float | None]:
+        """Return the stored score of each measured day."""
+        if protocol == "orthostatic":
+            return {
+                day: test.readiness_score
+                for (user, day), test in self.orthostatic.items()
+                if user == user_id
+            }
+        return {
+            day: item.score
+            for (user, day), item in self.features.items()
+            if user == user_id
+        }
+
     def update_training_session(
         self, user_id: str, activity_id: str, **fields: object
     ) -> bool:
-        """Change fields of a session of ``user_id``, like cardiolab 0.16.0."""
+        """Change fields of a session of ``user_id``, like cardiolab."""
         if not user_id:
             raise ValueError("user_id is required")
         for session in self.sessions.get(user_id, []):

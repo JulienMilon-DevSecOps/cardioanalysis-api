@@ -16,6 +16,7 @@ from app.routers.registration import admin_router as admin_registration_router
 from app.routers.registration import public_router as public_registration_router
 from app.routers.waitlist import admin_router as admin_waitlist_router
 from app.routers.waitlist import public_router as public_waitlist_router
+from app.routers.workouts import router as workouts_router
 
 __all__ = [
     "admin_features_router",
@@ -34,4 +35,5 @@ __all__ = [
     "public_registration_router",
     "public_waitlist_router",
     "reference_router",
+    "workouts_router",
 ]

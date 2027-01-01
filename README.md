@@ -102,6 +102,7 @@ cardioanalysis-api/
 │   │   ├── auth.py           #   /v1/me (read, update, onboarding, delete)
 │   │   ├── profile.py        #   PUT /v1/me/profile
 │   │   ├── imports.py        #   /v1/imports (preview, then import)
+│   │   ├── workouts.py       #   /v1/workouts
 │   │   ├── reference.py      #   /v1/reference (sports)
 │   │   ├── consents.py       #   /v1/me/consents
 │   │   ├── beta_survey.py    #   /v1/me/beta-survey
@@ -124,6 +125,7 @@ cardioanalysis-api/
 │   │   ├── profile.py        #   Sports profile: estimated HRmax, locked choices
 │   │   ├── imports.py        #   Recording files: reading, refusals, preview
 │   │   ├── measurements.py   #   Measurements: analysis, storage, scores of the next days
+│   │   ├── workouts.py       #   Workouts: storage, load, missing data
 │   │   ├── sports.py         #   Sports reference, from cardiolab
 │   │   ├── consents.py       #   Consent rules and history
 │   │   ├── settings.py       #   app_settings table
@@ -530,6 +532,40 @@ Business routes are under `/v1`. `/health` stays at the root. The full, always u
 - **Not enough measurements**: `state` is `null`, like the missing values. It takes `min_count_7d` measurements in the last 7 days and `min_band_count` in the 28 days before them: the 13th measurement when measuring every day.
 - **Its own feature**, `readiness.stability`, to be opened besides `readiness`.
 
+### Workouts
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| POST   | `/v1/workouts?allow_duplicate=` | approved + `training.sessions`, required agreements given | Record a workout → `201`, with its load |
+| POST   | `/v1/workouts/load-preview` | approved + `training.sessions` | The load a workout would have. Nothing is recorded |
+| GET    | `/v1/workouts?sport=&from=&to=&pending=&limit=&offset=` | approved + `training.sessions` | List, the most recent first (30 by default, 100 at most) |
+| GET    | `/v1/workouts/{workout_id}` | approved + `training.sessions` | One workout |
+| PATCH  | `/v1/workouts/{workout_id}` | approved + `training.sessions`, required agreements given | Change the fields sent; the load is computed again |
+| DELETE | `/v1/workouts/{workout_id}` | approved + `training.sessions` | Delete → `204` |
+
+| Field | Values |
+|---|---|
+| `date` | Required. From 2000-01-01, not in the future |
+| `sport` | Required. A code of [`/v1/reference/sports`](#reference-lists) |
+| `duration_min` | Required. Over 0, up to 1440 |
+| `hr_mean` | 30–250 bpm, or `null` |
+| `rpe` | Perceived effort, whole number 0–10, or `null` |
+| `notes` | 1000 characters, line breaks allowed, or `null` |
+
+```json
+{
+  "id": "…", "date": "2027-01-04", "sport": "running", "duration_min": 60.0,
+  "hr_mean": 142.0, "rpe": null, "notes": null,
+  "load": null, "load_method": "rpe", "missing": ["rpe"],
+  "source": "manual", "start_time": null, "created_at": "2027-01-04T18:02:11Z"
+}
+```
+
+- **Load** (rules `ENT` in [docs/specs/07](docs/specs/07_entrainement.md)). Computed by cardiolab with the load method of the profile, never received. No profile → `409 profile_required`.
+- **Pending.** Without the data the method needs, `load` is `null` and `missing` lists the codes: `readiness` (measurement of the day, method `hrv`), `hr_mean`, `hr_max`, `hr_rest` (`banister`, the last two from the profile: an estimated HRmax is not used), `rpe`, `duration_min`. With `hrv`, importing the measurement of the day computes the load.
+- **Duplicates.** Same date, sport and duration → `409 workout_exists`, with the recorded one in `workout`. Send again with `allow_duplicate=true` once the user has confirmed.
+- **PATCH.** `null` clears `hr_mean`, `rpe` or `notes`, never the required fields.
+
 ### Reference lists
 
 | Method | Endpoint | Access | Description |
@@ -609,14 +645,17 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | Not found (`/v1/admin`) | 404 | `account_not_found`, `feature_not_found`, `not_found` (waiting list) |
 | Measurement that does not exist, or of another user; measurement without stored RR intervals (chart series) | 404 | `measurement_not_found`, `raw_data_missing` |
 | Status change not allowed, on one's own account, or on another administrator | 409 | `invalid_transition` (+ `current_status`), `own_account`, `admin_account` |
+| Workout that does not exist, or of another user | 404 | `workout_not_found` |
+| Recording or changing a workout, or previewing its load, without a sports profile | 409 | `profile_required` |
+| Recording the same workout twice (date, sport, duration), without `allow_duplicate` | 409 | `workout_exists` (+ `workout`) |
 | Changing the main measurement or the load method once training sessions exist | 409 | `recalculation_required` |
 | Uploaded file over `IMPORT_MAX_SIZE_MB`, or FIT file over 1 MB | 413 | `file_too_large` (+ `max_size_mb`) |
 | `Host` header not in `ALLOWED_HOSTS` | 400 | `invalid_host` |
 | Request body over 64 KB, outside `/v1/imports` | 413 | `request_too_large` (+ `max_size_kb`) |
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
-| Importing with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
+| Importing, or recording a workout, with a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
 | File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; FIT activity with a sport | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
-| Measurements, readiness and stability: `from` after `to`; readiness or stability over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
+| Measurements, workouts, readiness and stability: `from` after `to`; readiness or stability over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |

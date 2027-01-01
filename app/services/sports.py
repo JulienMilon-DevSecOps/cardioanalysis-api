@@ -13,3 +13,6 @@ def sport_families() -> list[tuple[str, str, str]]:
 def sports() -> list[Sport]:
     """Every sport a workout can have, ``other`` last."""
     return list_sports()
+
+
+SPORT_CODES = frozenset(sport.code for sport in sports())
