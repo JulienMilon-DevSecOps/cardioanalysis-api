@@ -59,6 +59,14 @@ def _patch(client: TestClient, user_id: str, workout_id: str, **fields):
     )
 
 
+def _recorded(client: TestClient, user_id: str, workout_id: str) -> dict:
+    """Return the detail without what explains the workout."""
+    body = _get(client, user_id, f"/{workout_id}").json()
+    for name in ("load_explanation", "effect", "readiness"):
+        del body[name]
+    return body
+
+
 class TestCreate:
     """POST /v1/workouts."""
 
@@ -362,7 +370,7 @@ class TestUpdate:
 
         assert updated.status_code == 200
         assert updated.json() == created | {"duration_min": 90, "load": 540}
-        assert _get(client, user_id, f"/{created['id']}").json() == updated.json()
+        assert _recorded(client, user_id, created["id"]) == updated.json()
         assert repo.locks == 2
 
     def test_null_clears(self, client: TestClient, user_id: str) -> None:
@@ -400,7 +408,7 @@ class TestUpdate:
         created = _post(client, user_id, rpe=6).json()
 
         assert _patch(client, user_id, created["id"], **fields).status_code == 422
-        assert _get(client, user_id, f"/{created['id']}").json() == created
+        assert _recorded(client, user_id, created["id"]) == created
 
     def test_future_date(self, client: TestClient, user_id: str) -> None:
         """A workout cannot be moved to a day to come."""

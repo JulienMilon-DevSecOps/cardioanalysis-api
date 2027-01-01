@@ -60,6 +60,16 @@ dans une liste commune au site et à l'application mobile.
 | **ENT-27** | Une période compte 366 jours au plus et ne finit pas dans l'avenir : il faudrait supposer des jours sans séance. | auto |
 | **ENT-28** | Sans séance, la réponse est vide, pas une erreur. Même accès que les séances (ENT-05), sans accord demandé pour lire. | auto |
 
+## Détail d'une séance
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **ENT-29** | Le détail explique la charge : méthode du profil, valeurs utilisées, ce qui manque et valeurs intermédiaires de cardiolab. Rien n'est expliqué sans profil, ou si une ancienne valeur est impossible. | auto |
+| **ENT-30** | L'explication est refaite avec le profil et le score **actuels**. Si elle ne redonne pas la charge enregistrée, la réponse le dit, et la charge enregistrée n'est pas changée. | auto |
+| **ENT-31** | L'effet compare **le même jour, sans puis avec la séance** : fatigue, forme de fond et fraîcheur. Les autres séances du jour comptent des deux côtés. Une séance en attente n'a pas d'effet. | auto |
+| **ENT-32** | Le détail donne le score de forme du matin et celui du **lendemain exact**, pour la mesure principale, s'ils existent. | auto |
+| **ENT-33** | Ces scores sont absents si la fonctionnalité « Forme du jour » (`readiness`) est fermée. Le reste du détail demande seulement `training.sessions`. | auto |
+
 ## Refus
 
 | Situation | Statut | Code | Règle |
@@ -79,4 +89,5 @@ dans une liste commune au site et à l'application mobile.
 - Ajouter ses propres sports.
 - Recalcul de toutes les charges quand le profil change : spec [04](04_profil-sportif.md), `PRF-07`.
 - Import d'un fichier de séance : spec [05](05_import-et-mesures.md), `IMP-61` à `IMP-67`.
-- Détail d'une séance et calendrier : issues suivantes de la 0.6.0.
+- Calendrier : issue suivante de la 0.6.0.
+- Courbe de fréquence cardiaque d'une séance et analyses : version 0.8.0.

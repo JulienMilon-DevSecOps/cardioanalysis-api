@@ -7,8 +7,10 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
+from app.schemas.fitness import ReadinessZone
 from app.schemas.profile import LoadMethod
 from app.schemas.text import check_plain
+from app.schemas.training_load import FormZone
 from app.services.sports import SPORT_CODES
 
 MissingData = Literal[
@@ -92,6 +94,79 @@ class WorkoutResponse(WorkoutLoad):
     )
     start_time: datetime | None = Field(description="UTC; only known from a file")
     created_at: datetime | None = Field(description="UTC")
+
+
+class LoadExplanation(BaseModel):
+    """Where a load comes from; values are not rounded."""
+
+    method: LoadMethod
+    load: float | None = Field(description="Load given by `inputs`")
+    matches_load: bool = Field(
+        description="`false`: the recorded load was computed with other values"
+    )
+    inputs: dict[MissingData, float] = Field(description="Values used, by code")
+    missing: list[MissingData] = Field(description="Values still needed")
+    load_factor: float | None = Field(
+        description="`hrv`: weight of a minute, 1 - readiness / 100"
+    )
+    hr_reserve_share: float | None = Field(
+        description="`banister`: share of the heart rate reserve, 0 to 1"
+    )
+    sex_coefficient: float | None = Field(description="`banister`: exponent")
+    sex_assumed: bool | None = Field(
+        description="`banister`: no sex in the profile, the male coefficient is used"
+    )
+
+
+class TrainingState(BaseModel):
+    """State of the day of a workout."""
+
+    atl: float = Field(description="Fatigue")
+    ctl: float = Field(description="Fitness")
+    tsb: float = Field(description="Freshness: `ctl` - `atl`")
+    form_pct: float | None = Field(
+        description="Freshness in % of `ctl`; `null` during the first 42 days"
+    )
+    zone: FormZone | None = Field(description="Zone of `form_pct`")
+
+
+class WorkoutEffect(BaseModel):
+    """The same day without and with the workout; its other workouts count."""
+
+    before: TrainingState
+    after: TrainingState
+
+
+class WorkoutReadiness(BaseModel):
+    """Morning score of a day."""
+
+    date: Date
+    score: float | None = Field(description="0 to 100, not rounded")
+    zone: ReadinessZone | None
+    personal: bool = Field(
+        description="Enough measurements before; otherwise 50 by default"
+    )
+
+
+class ReadinessAround(BaseModel):
+    """Morning scores around a workout; ``null`` without a measurement."""
+
+    day: WorkoutReadiness | None
+    next_day: WorkoutReadiness | None = Field(
+        description="The very next day, not the next measurement"
+    )
+
+
+class WorkoutDetailResponse(WorkoutResponse):
+    """A workout, where its load comes from and what it changes."""
+
+    load_explanation: LoadExplanation | None = Field(
+        description="`null` without a profile, or if an old value is impossible"
+    )
+    effect: WorkoutEffect | None = Field(description="`null` while pending")
+    readiness: ReadinessAround | None = Field(
+        description="`null` if the feature `readiness` is off"
+    )
 
 
 class WorkoutList(BaseModel):

@@ -313,6 +313,17 @@ def require_admin(account: Annotated[Account, Depends(get_account)]) -> Account:
     return account
 
 
+def has_feature(features: FeatureRepository, account: Account, key: str) -> bool:
+    """Tell whether ``key`` is on for an account; an unknown key is off.
+
+    For a route that answers without a part whose feature is off.
+    """
+    feature, override = features.access(key, account.user_id)
+    if feature is None:
+        logger.warning("Unknown feature key %r: route closed", key)
+    return is_enabled(feature, account, override)
+
+
 def check_feature(features: FeatureRepository, account: Account, key: str) -> None:
     """Refuse an account for which ``key`` is off; an unknown key is off.
 
@@ -323,10 +334,7 @@ def check_feature(features: FeatureRepository, account: Account, key: str) -> No
         HTTPException: 403 ``feature_disabled``.
 
     """
-    feature, override = features.access(key, account.user_id)
-    if feature is None:
-        logger.warning("Unknown feature key %r: route closed", key)
-    if not is_enabled(feature, account, override):
+    if not has_feature(features, account, key):
         raise forbidden("feature_disabled", "This feature is not available")
 
 
