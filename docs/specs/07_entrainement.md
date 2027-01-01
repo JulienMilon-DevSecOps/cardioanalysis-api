@@ -46,6 +46,20 @@ dans une liste commune au site et à l'application mobile.
 | **ENT-18** | De la plus récente à la plus ancienne, par pages de 30 (100 au plus). Filtres : sport, période (bornes comprises), séances en attente ou non. | auto |
 | **ENT-19** | Les anciennes séances, sans sport, sans durée ou sans heure, restent lisibles. | auto |
 
+## Fatigue, forme de fond et fraîcheur
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **ENT-20** | La **fatigue** (ATL, environ 7 jours), la **forme de fond** (CTL, environ 42 jours) et la **fraîcheur** (TSB, la différence) sont calculées par cardiolab à la lecture. Elles suivent donc toute séance ajoutée, changée ou supprimée. | auto |
+| **ENT-21** | Les courbes ont un point par jour, repos compris, de la première séance jusqu'à la fin demandée : la fatigue baisse pendant le repos. Tout l'historique compte, même si la période commence plus tard. | auto |
+| **ENT-22** | La fraîcheur est aussi donnée en % de la forme de fond, avec une des 5 zones de cardiolab. Elle n'est pas donnée pendant les **42 premiers jours**, le temps que la forme de fond se construise. | auto |
+| **ENT-23** | L'état d'un jour ajoute la tendance de la forme de fond sur 7 jours. Elle n'est pas donnée avant 8 jours d'historique. | auto |
+| **ENT-24** | Les totaux portent sur les **7 derniers jours**, le jour demandé compris : charge, durée, nombre de séances, séances en attente. | auto |
+| **ENT-25** | Les totaux par semaine vont du lundi au dimanche, en entier, au total et par sport. Une semaine sans séance est donnée, à 0. Une séance sans sport est comptée dans « Autre ». | auto |
+| **ENT-26** | Une séance **en attente** compte dans la durée et le nombre, pas dans la charge. Les courbes sont alors trop basses, et le nombre de séances en attente permet de le dire. | auto |
+| **ENT-27** | Une période compte 366 jours au plus et ne finit pas dans l'avenir : il faudrait supposer des jours sans séance. | auto |
+| **ENT-28** | Sans séance, la réponse est vide, pas une erreur. Même accès que les séances (ENT-05), sans accord demandé pour lire. | auto |
+
 ## Refus
 
 | Situation | Statut | Code | Règle |
@@ -56,12 +70,13 @@ dans une liste commune au site et à l'application mobile.
 | Séance inconnue, ou d'une autre personne | 404 | `workout_not_found` | ENT-07 |
 | Profil sportif absent | 409 | `profile_required` | ENT-13 |
 | Séance déjà enregistrée ; `workout` la donne | 409 | `workout_exists` | ENT-10 |
-| Jour à venir | 422 | `future_date` | ENT-08 |
-| Début après la fin | 422 | `invalid_period` | ENT-18 |
+| Jour à venir | 422 | `future_date` | ENT-08, ENT-27 |
+| Début après la fin | 422 | `invalid_period` | ENT-18, ENT-27 |
+| Période de plus de 366 jours | 422 | `period_too_long` | ENT-27 |
 
 ## Hors périmètre
 
 - Ajouter ses propres sports.
 - Recalcul de toutes les charges quand le profil change : spec [04](04_profil-sportif.md), `PRF-07`.
 - Import d'un fichier de séance : spec [05](05_import-et-mesures.md), `IMP-61` à `IMP-67`.
-- Fatigue et forme de fond : issues suivantes de la 0.6.0.
+- Détail d'une séance et calendrier : issues suivantes de la 0.6.0.

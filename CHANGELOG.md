@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 V011 before starting the API** (command in the README, *Database and migrations*): without it, the
 training sessions cannot be read. No reprocessing. Open the feature `training.sessions`.
 
+### Added — training load (#13)
+
+* `GET /v1/training-load`: load, fatigue (ATL), fitness (CTL) and freshness (TSB) of each day,
+  with the zones of the chart.
+* `GET /v1/training-load/summary`: state of a day, trend of the fitness, totals of the last 7 days.
+* `GET /v1/training-load/weekly`: totals per week, overall and per sport.
+
 ### Added — import of a workout from a FIT file (#60)
 
 * `POST /v1/imports/workout`: sport, duration and mean heart rate read from the file, which the
