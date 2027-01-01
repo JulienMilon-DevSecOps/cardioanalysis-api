@@ -14,6 +14,7 @@ from app.routers.profile import router as profile_router
 from app.routers.reference import router as reference_router
 from app.routers.registration import admin_router as admin_registration_router
 from app.routers.registration import public_router as public_registration_router
+from app.routers.training_load import router as training_load_router
 from app.routers.waitlist import admin_router as admin_waitlist_router
 from app.routers.waitlist import public_router as public_waitlist_router
 from app.routers.workouts import router as workouts_router
@@ -35,5 +36,6 @@ __all__ = [
     "public_registration_router",
     "public_waitlist_router",
     "reference_router",
+    "training_load_router",
     "workouts_router",
 ]

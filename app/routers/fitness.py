@@ -4,15 +4,15 @@ Features ``readiness`` and ``readiness.stability``. The user comes from the toke
 ``app/services/fitness.py``.
 """
 
-from datetime import UTC, datetime
 from datetime import date as Date  # noqa: N812 — a query field is named "date"
 from typing import Annotated
 
 import psycopg2
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query
 
 from app.dependencies import require_feature
 from app.routers.measurement_views import finite, quality
+from app.routers.periods import UserDay, check_period, unavailable, user_day
 from app.schemas.fitness import (
     BaselineResponse,
     ReadinessHistory,
@@ -39,49 +39,14 @@ from app.services.fitness import (
     readiness_of_day,
     stability,
 )
-from app.services.measurements import is_future
 
 router = APIRouter(tags=["fitness"])
 
 _readiness = require_feature("readiness")
 _stability = require_feature("readiness.stability")
 
-# A leap year; also bounds the components computed by one request
-MAX_PERIOD_DAYS = 366
-
 _WEIGHTS = ReadinessParts(**READINESS_WEIGHTS)
 _ZONES = [ReadinessZoneBound(code=code, min=low) for code, low in ZONES]
-
-_UserDay = Annotated[Date | None, Query(alias="date", ge=Date(2000, 1, 1))]
-
-
-def _refusal(code: str, message: str) -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-        detail={"code": code, "message": message},
-    )
-
-
-def _unavailable() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Database unavailable",
-    )
-
-
-def _user_day(day: Date | None) -> Date:
-    """Return the day asked for, today in UTC by default; refuse the future."""
-    day = day or datetime.now(UTC).date()
-    if is_future(day):
-        raise _refusal("future_date", "The date is in the future")
-    return day
-
-
-def _check_period(first: Date, last: Date) -> None:
-    if first > last:
-        raise _refusal("invalid_period", "from is after to")
-    if (last - first).days + 1 > MAX_PERIOD_DAYS:
-        raise _refusal("period_too_long", f"{MAX_PERIOD_DAYS} days at most")
 
 
 def _point(found: DayReadiness) -> dict:
@@ -108,7 +73,7 @@ def _parts(found: DayReadiness) -> ReadinessParts | None:
 @router.get("/me/baseline")
 def get_baseline(
     account: Annotated[Account, Depends(_readiness)],
-    day: _UserDay = None,
+    day: UserDay = None,
 ) -> BaselineResponse:
     """Return the personal norm: what the score of ``date`` is compared with.
 
@@ -119,12 +84,12 @@ def get_baseline(
 
     Refusals: 422 ``future_date``.
     """
-    day = _user_day(day)
+    day = user_day(day)
     try:
         with get_repository() as repo:
             norm = personal_norm(repo, account.user_id, day)
     except psycopg2.OperationalError as exc:
-        raise _unavailable() from exc
+        raise unavailable() from exc
     return BaselineResponse(
         date=norm.day,
         protocol=norm.protocol,
@@ -144,7 +109,7 @@ def get_baseline(
 @router.get("/readiness/today")
 def get_readiness_today(
     account: Annotated[Account, Depends(_readiness)],
-    day: _UserDay = None,
+    day: UserDay = None,
 ) -> ReadinessToday:
     """Return the readiness score of ``date``, its zone and its components.
 
@@ -154,12 +119,12 @@ def get_readiness_today(
 
     Refusals: 422 ``future_date``.
     """
-    day = _user_day(day)
+    day = user_day(day)
     try:
         with get_repository() as repo:
             protocol, found, last = readiness_of_day(repo, account.user_id, day)
     except psycopg2.OperationalError as exc:
-        raise _unavailable() from exc
+        raise unavailable() from exc
     return ReadinessToday(
         **_point(found),
         protocol=protocol,
@@ -185,14 +150,14 @@ def get_readiness_history(
     Refusals: 422 ``invalid_period`` when ``from`` is after ``to``,
     ``period_too_long`` over 366 days.
     """
-    _check_period(first, last)
+    check_period(first, last)
     try:
         with get_repository() as repo:
             protocol, found = readiness_history(
                 repo, account.user_id, first, last, components=components
             )
     except psycopg2.OperationalError as exc:
-        raise _unavailable() from exc
+        raise unavailable() from exc
     return ReadinessHistory(
         protocol=protocol,
         zones=_ZONES,
@@ -220,12 +185,12 @@ def get_monitoring(
     Refusals: 422 ``invalid_period`` when ``from`` is after ``to``,
     ``period_too_long`` over 366 days.
     """
-    _check_period(first, last)
+    check_period(first, last)
     try:
         with get_repository() as repo:
             protocol, found = stability(repo, account.user_id, first, last)
     except psycopg2.OperationalError as exc:
-        raise _unavailable() from exc
+        raise unavailable() from exc
     return StabilityResponse(
         protocol=protocol,
         min_count_7d=MIN_MEASURES,
