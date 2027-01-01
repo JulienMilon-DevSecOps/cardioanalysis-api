@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 V011 before starting the API** (command in the README, *Database and migrations*): without it, the
 training sessions cannot be read. No reprocessing. Open the feature `training.sessions`.
 
+### Added — import of a workout from a FIT file (#60)
+
+* `POST /v1/imports/workout`: sport, duration and mean heart rate read from the file, which the
+  user may correct. The same file is accepted once (`409 workout_already_imported`).
+* The preview gives them in `workout`. **Changed**: `n_beats` is 0 and `quality` `null` for every
+  workout, whose beats are no longer read; long ones (over 10,000 beats) are not refused any more,
+  and a sport unknown to cardiolab is recognised as a workout.
+
 ### Changed — sports profile and training loads (#70)
 
 * `PUT /v1/me/profile?recalculate=true`: the load method and the main measurement are no longer
