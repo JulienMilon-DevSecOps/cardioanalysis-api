@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Upgrading from 0.5.0**: cardiolab 0.17.1 is required (`uv sync`). **Apply cardiolab's migration
+V011 before starting the API** (command in the README, *Database and migrations*): without it, the
+training sessions cannot be read. No reprocessing. Open the feature `training.sessions`.
+
+### Added — workouts (#59)
+
+* `/v1/workouts`: create, list (sport, period, pending), read, change and delete one's workouts.
+  The load is computed by cardiolab with the method of the profile; without the data it needs,
+  it is `null` and `missing` says what to add.
+* `POST /v1/workouts/load-preview`: the load a workout would have, nothing recorded.
+* New error codes: `workout_not_found` (404), `workout_exists` and `profile_required` (409).
+
 ### Added — sports reference (#58)
 
 * `GET /v1/reference/sports`: the sports of cardiolab and their families, in display order, with
