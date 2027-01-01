@@ -301,8 +301,10 @@ _WRITES_WITHOUT_AGREEMENTS = {
     ("PUT", "/v1/me/beta-survey"),
     ("DELETE", "/v1/me/beta-survey"),
     ("POST", "/v1/imports/preview"),  # records nothing
+    ("POST", "/v1/workouts/load-preview"),  # records nothing
     # Erasing one's data needs no agreement, as deleting the account
     ("DELETE", "/v1/measurements/{protocol}/{day}"),
+    ("DELETE", "/v1/workouts/{workout_id}"),
     ("POST", "/v1/public/waitlist"),
 }
 

@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_audit_log
-from app.routers import imports, measurements
+from app.routers import imports, measurements, workouts
 from app.services.accounts import AccountStatus
 from app.services.features import FeatureState
 from tests.fakes import FakeHRVRepository, make_account
@@ -314,7 +314,7 @@ def _calls(dependant) -> Iterator:
         yield from _calls(sub)
 
 
-@pytest.mark.parametrize("module", [imports, measurements])
+@pytest.mark.parametrize("module", [imports, measurements, workouts])
 def test_own_data_is_not_in_the_admin_journal(module) -> None:
     """An athlete's imports and deletions would form their measurement history."""
     routes = [route for route in module.router.routes if hasattr(route, "dependant")]

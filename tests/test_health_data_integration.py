@@ -18,7 +18,8 @@ from datetime import date, timedelta
 
 import psycopg2
 import pytest
-from cardiolab.database import reprocess_sessions
+from cardiolab.analytics.training_load import session_load
+from cardiolab.database import recompute_training_loads, reprocess_sessions
 from cardiolab.database.repository import HRVRepository
 from cardiolab.sensors_tools import Recording
 from cardiolab.signals.quality import signal_quality
@@ -48,6 +49,15 @@ from app.services.profile import (
     save_profile,
 )
 from app.services.series import measurement_series
+from app.services.workouts import (
+    WorkoutExistsError,
+    create_workout,
+    delete_workout,
+    describe_workouts,
+    list_workouts,
+    load_workout,
+    update_workout,
+)
 
 # Values of the required columns, by type; text columns receive the user id, so
 # that keys such as activity_id differ between users.
@@ -514,3 +524,94 @@ def test_user_lock_makes_the_second_request_wait() -> None:
         thread.join(5)
         for conn in (first, second, third):
             conn.close()
+
+
+def _workout(day: date, **fields: object) -> dict:
+    """Columns of a workout, as the route gives them."""
+    return {
+        "date": day,
+        "sport_type": "running",
+        "duration_min": 60.0,
+        "hr_mean": None,
+        "rpe": None,
+        "notes": None,
+        **fields,
+    }
+
+
+def test_workout_life(repo: HRVRepository) -> None:
+    """Created, pending, computed by the import, changed, deleted; two accounts."""
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(3)]
+    for user in (user_id, other):
+        save_profile(repo, user, ProfileValues())
+
+    created = create_workout(repo, user_id, _workout(days[0], notes="Côte\nvent"))
+    theirs = create_workout(repo, other, _workout(days[0]))
+    workout_id = created.row["activity_id"]
+
+    assert (created.load.load, created.load.missing) == (None, ["readiness"])
+    assert created.row["source"] == "manual"
+    assert created.row["notes"] == "Côte\nvent"
+    assert created.row["created_at"] is not None
+    with pytest.raises(WorkoutExistsError) as caught:
+        create_workout(repo, user_id, _workout(days[0]))
+    assert caught.value.existing == created
+
+    for i, day in enumerate(days[:2]):
+        _import(repo, user_id, day, seed=i)
+    found = load_workout(repo, user_id, workout_id)
+    score = repo.load_features_for_date(user_id, str(days[0])).score
+    assert found.load.load == session_load("hrv", 60, readiness=score)
+    assert found.load.missing == []
+    assert load_workout(repo, other, theirs.row["activity_id"]) == theirs
+
+    moved = update_workout(
+        repo, user_id, workout_id, {"date": days[1], "duration_min": 30.0, "rpe": 4}
+    )
+    score = repo.load_features_for_date(user_id, str(days[1])).score
+    assert moved == load_workout(repo, user_id, workout_id)
+    assert (moved.row["date"], moved.row["rpe"]) == (str(days[1]), 4)
+    assert moved.load.load == session_load("hrv", 30, readiness=score)
+    report = recompute_training_loads(repo, user_id, dry_run=True)
+    assert report.changed == 0
+
+    for change in (
+        load_workout(repo, other, workout_id),
+        update_workout(repo, other, workout_id, {"rpe": 9}),
+        delete_workout(repo, other, workout_id),
+    ):
+        assert not change
+    assert load_workout(repo, user_id, workout_id) == moved
+    assert delete_workout(repo, user_id, workout_id)
+    assert list_workouts(repo, user_id) == []
+    assert len(list_workouts(repo, other)) == 1
+
+
+def test_workout_list(repo: HRVRepository) -> None:
+    """Most recent first, filtered; the import of a day gives its loads."""
+    user_id = str(uuid.uuid4())
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(3)]
+    save_profile(repo, user_id, ProfileValues())
+    _import(repo, user_id, days[1], seed=1)
+    for day in days:
+        create_workout(repo, user_id, _workout(day))
+        create_workout(repo, user_id, _workout(day, sport_type="yoga"))
+
+    rows = list_workouts(repo, user_id)
+    assert [row["date"] for row in rows] == [
+        str(d) for d in reversed(days) for _ in "ab"
+    ]
+    pending = list_workouts(repo, user_id, pending=True, sport="yoga")
+    assert [row["date"] for row in pending] == [str(days[2]), str(days[0])]
+    assert all(
+        w.load.missing == ["readiness"]
+        for w in describe_workouts(repo, user_id, pending)
+    )
+    within = list_workouts(repo, user_id, first=days[1], last=days[1])
+    assert [w.load.missing for w in describe_workouts(repo, user_id, within)] == [
+        [],
+        [],
+    ]
+    db.erase_health_data(user_id)
+    assert list_workouts(repo, user_id) == []
