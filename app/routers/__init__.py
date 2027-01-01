@@ -3,6 +3,7 @@
 from app.routers.admin import router as admin_router
 from app.routers.auth import router as auth_router
 from app.routers.beta_survey import router as beta_survey_router
+from app.routers.calendar import router as calendar_router
 from app.routers.consents import router as consents_router
 from app.routers.features import admin_router as admin_features_router
 from app.routers.features import router as features_router
@@ -28,6 +29,7 @@ __all__ = [
     "beta_survey_router",
     "consents_router",
     "features_router",
+    "calendar_router",
     "fitness_router",
     "health_router",
     "imports_router",

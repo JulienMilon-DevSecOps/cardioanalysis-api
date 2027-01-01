@@ -27,6 +27,7 @@ from app.routers import (
     admin_waitlist_router,
     auth_router,
     beta_survey_router,
+    calendar_router,
     consents_router,
     features_router,
     fitness_router,
@@ -112,6 +113,7 @@ app.include_router(measurements_router, prefix=API_V1_PREFIX)
 app.include_router(fitness_router, prefix=API_V1_PREFIX)
 app.include_router(workouts_router, prefix=API_V1_PREFIX)
 app.include_router(training_load_router, prefix=API_V1_PREFIX)
+app.include_router(calendar_router, prefix=API_V1_PREFIX)
 app.include_router(reference_router, prefix=API_V1_PREFIX)
 app.include_router(consents_router, prefix=API_V1_PREFIX)
 app.include_router(beta_survey_router, prefix=API_V1_PREFIX)
