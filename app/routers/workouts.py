@@ -5,16 +5,24 @@ are in ``app/services/workouts.py``, this router maps their errors to HTTP.
 """
 
 from datetime import date as Date  # noqa: N812 — a query field is named "date"
+from datetime import timedelta
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from app.dependencies import get_db, require_agreements, require_feature
+from app.dependencies import (
+    get_db,
+    get_features,
+    has_feature,
+    require_agreements,
+    require_feature,
+)
 from app.routers.workout_views import (
     check_day,
     load_fields,
     workout_conflict,
+    workout_detail,
     workout_errors,
     workout_response,
 )
@@ -22,6 +30,7 @@ from app.schemas.workouts import (
     LoadPreviewRequest,
     Sport,
     WorkoutCreateRequest,
+    WorkoutDetailResponse,
     WorkoutList,
     WorkoutLoad,
     WorkoutResponse,
@@ -29,13 +38,15 @@ from app.schemas.workouts import (
 )
 from app.services.accounts import Account
 from app.services.db import get_repository, user_lock
+from app.services.features import FeatureRepository
+from app.services.fitness import readiness_history
 from app.services.workouts import (
     WorkoutExistsError,
     create_workout,
     delete_workout,
     describe_workouts,
+    detail_workout,
     list_workouts,
-    load_workout,
     preview_load,
     update_workout,
 )
@@ -150,16 +161,35 @@ def list_my_workouts(
 
 
 @router.get("/{workout_id}")
-def get_my_workout(workout_id: UUID, account: _Athlete) -> WorkoutResponse:
-    """Return a workout.
+def get_my_workout(
+    workout_id: UUID,
+    account: _Athlete,
+    features: Annotated[FeatureRepository, Depends(get_features)],
+) -> WorkoutDetailResponse:
+    """Return a workout, where its load comes from and what it changes.
+
+    ``effect`` compares its day without and with it. ``readiness`` holds the
+    scores of that morning and of the next one, with the feature
+    ``readiness`` only.
 
     Refusals: 404 ``workout_not_found``, also for another user's.
     """
+    scores = has_feature(features, account, "readiness")
+    around = None
     with workout_errors(), get_repository() as repo:
-        found = load_workout(repo, account.user_id, str(workout_id))
-    if found is None:
-        raise _NOT_FOUND
-    return workout_response(found)
+        found = detail_workout(repo, account.user_id, str(workout_id))
+        if found is None:
+            raise _NOT_FOUND
+        if scores:
+            day = Date.fromisoformat(str(found.workout.row["date"])[:10])
+            _, around = readiness_history(
+                repo,
+                account.user_id,
+                day,
+                day + timedelta(days=1),
+                components=False,
+            )
+    return workout_detail(found, around)
 
 
 @router.patch("/{workout_id}", dependencies=_writes)

@@ -15,12 +15,17 @@ under ``user_lock``.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 from cardiolab.analytics.training_load import (
+    LoadExplanation,
+    SessionEffect,
+    explain_session_load,
     load_readiness_for_date,
     missing_load_data,
+    session_effect,
     session_load,
 )
 from cardiolab.database.repository import HRVRepository
@@ -90,16 +95,23 @@ def _inputs(values: dict, profile: ProfileValues, readiness: float | None) -> di
     }
 
 
+def _readiness(
+    repo: HRVRepository, user_id: str, profile: ProfileValues, day: object
+) -> float | None:
+    """Score of a day for the main measurement, if the method uses it."""
+    if profile.load_method != "hrv":
+        return None
+    return load_readiness_for_date(
+        user_id, str(day)[:10], repo, None, profile.primary_protocol
+    )
+
+
 def _compute(
     repo: HRVRepository, user_id: str, profile: ProfileValues, values: dict
 ) -> Load:
     """Compute the load from the values of a workout (columns of cardiolab)."""
     method = profile.load_method
-    readiness = None
-    if method == "hrv":
-        readiness = load_readiness_for_date(
-            user_id, str(values["date"])[:10], repo, None, profile.primary_protocol
-        )
+    readiness = _readiness(repo, user_id, profile, values["date"])
     inputs = _inputs(values, profile, readiness)
     return Load(
         method=method,
@@ -184,10 +196,60 @@ def describe_workouts(
     return _with_loads(repo, user_id, rows)
 
 
-def load_workout(repo: HRVRepository, user_id: str, workout_id: str) -> Workout | None:
-    """Return a workout of the user, or ``None``, also for another user's."""
-    row = repo.load_training_session(user_id, workout_id)
-    return _with_loads(repo, user_id, [row])[0] if row else None
+@dataclass(frozen=True)
+class WorkoutDetail:
+    """A workout, where its load comes from and what it changes.
+
+    Attributes:
+        workout: The recorded workout.
+        explanation: Computed again with the profile and the score of today;
+            ``None`` without a profile, or if an old value is out of range.
+        matches_load: The explanation gives the recorded load.
+        effect: Its day without and with it; ``None`` while it is pending.
+
+    """
+
+    workout: Workout
+    explanation: LoadExplanation | None
+    matches_load: bool
+    effect: SessionEffect | None
+
+
+def _explain(
+    repo: HRVRepository, user_id: str, profile: ProfileValues, row: dict
+) -> LoadExplanation | None:
+    try:
+        return explain_session_load(
+            profile.load_method,
+            **_inputs(row, profile, _readiness(repo, user_id, profile, row["date"])),
+        )
+    except ValueError:  # recorded before the API, out of cardiolab's ranges
+        return None
+
+
+def _same_load(explained: float | None, stored: float | None) -> bool:
+    if explained is None or stored is None:
+        return explained is stored
+    return math.isclose(explained, stored, rel_tol=1e-6, abs_tol=1e-6)
+
+
+def detail_workout(
+    repo: HRVRepository, user_id: str, workout_id: str
+) -> WorkoutDetail | None:
+    """Return a workout explained, or ``None``, also for another user's."""
+    sessions = repo.load_training_sessions(user_id)
+    row = next((s for s in sessions if s["activity_id"] == workout_id), None)
+    if row is None:
+        return None
+    profile = load_profile(repo, user_id)
+    explanation = profile and _explain(repo, user_id, profile.values, row)
+    return WorkoutDetail(
+        workout=_with_loads(repo, user_id, [row])[0],
+        explanation=explanation,
+        matches_load=explanation is not None
+        and _same_load(explanation.load, row["trimp"]),
+        effect=session_effect(sessions, workout_id),
+    )
 
 
 def create_workout(

@@ -26,7 +26,7 @@ class WorkoutPreview(BaseModel):
     )
     sport: str = Field(description="Code of the sports reference")
     duration_min: float | None = Field(
-        description="First to last record, pauses included; `null` if impossible"
+        description="Time of the watch's timer, without the pauses; `null` if impossible"
     )
     hr_mean: float | None = Field(description="`null` if absent or impossible")
 

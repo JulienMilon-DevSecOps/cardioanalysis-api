@@ -128,8 +128,8 @@ class WorkoutFile:
     Attributes:
         start_time: First record, UTC: recognises a file already imported.
         sport: Code of the reference list, ``other`` if unknown.
-        duration_min: From the first to the last record, pauses included;
-            not checked.
+        duration_min: Time of the watch's timer, pauses excluded; without a
+            usable timer, from the first to the last record. Not checked.
         hr_mean: Mean heart rate; ``None`` if absent or impossible.
         hr_peak: Highest heart rate held 5 s, likewise.
         named_sport: The file names a sport, known to cardiolab or not.
