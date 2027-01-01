@@ -68,7 +68,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cardiolab", extras = ["garmin"], specifier = ">=0.17.1" },
+    { name = "cardiolab", extras = ["garmin"], specifier = ">=0.17.3" },
     { name = "fastapi", specifier = ">=0.111.0" },
     { name = "fitparse", marker = "extra == 'garmin'", specifier = ">=1.2" },
     { name = "psycopg2-binary", specifier = ">=2.9.0" },
@@ -90,16 +90,16 @@ dev = [
 
 [[package]]
 name = "cardiolab"
-version = "0.17.1"
+version = "0.17.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "defusedxml" },
     { name = "numpy" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b9/85/06598cca89977f98891d450de426478e94947c5c06cb70ca9b946f98fbd2/cardiolab-0.17.1.tar.gz", hash = "sha256:0df3022848b4a9c082b78c49ef7a7283d9d87fac1f875951d516cadfc7aa4a35", size = 1360826, upload-time = "2027-01-01T17:39:39.204Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/67/7e424b87c75de96a799760c88f8d90b3d02b5c84975801c490ec25de57bb/cardiolab-0.17.3.tar.gz", hash = "sha256:7590f6a3c786b38053f6b34f76dbdd895604366f6be54ed6996075ae158bc7a0", size = 1364878, upload-time = "2027-01-01T21:06:23.709Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0e/8f/20b92c56fdb78e6f37ba5fe7184e9e75c0bcd7c7683b87fa863ff39c60a3/cardiolab-0.17.1-py3-none-any.whl", hash = "sha256:f4ec5ca788f678214335f092bf78cfb22fa25ba2771d300fb06ba97ad7ae7aba", size = 545731, upload-time = "2027-01-01T17:39:37.738Z" },
+    { url = "https://files.pythonhosted.org/packages/85/31/244f9a1b441158eeda78596e003ec049dfd86a458e32f5a706cbbfd5e7db/cardiolab-0.17.3-py3-none-any.whl", hash = "sha256:894ae69fc66268fd041573787083b59ad08fbb41a6030a79fdbda49c8a8b8831", size = 547327, upload-time = "2027-01-01T21:06:22.578Z" },
 ]
 
 [package.optional-dependencies]
