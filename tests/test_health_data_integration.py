@@ -42,6 +42,7 @@ from app.services.measurements import (
     record_measurement,
 )
 from app.services.profile import (
+    LoadsEffect,
     Profile,
     ProfileValues,
     RecalculationRequiredError,
@@ -149,8 +150,8 @@ def test_erasure_leaves_no_row_in_any_user_table(repo: HRVRepository) -> None:
         assert {t: _count(cur, t, kept) for t in tables} == dict.fromkeys(tables, 1)
 
 
-def test_profile_is_saved_read_back_and_locked(repo: HRVRepository) -> None:
-    """Every value survives the real table; a session locks the load method."""
+def test_profile_is_saved_and_read_back(repo: HRVRepository) -> None:
+    """Every value survives the real table; the weight changes freely."""
     user_id = str(uuid.uuid4())
     values = ProfileValues(
         primary_protocol="orthostatic",
@@ -167,13 +168,56 @@ def test_profile_is_saved_read_back_and_locked(repo: HRVRepository) -> None:
     saved = save_profile(repo, user_id, values)
 
     assert load_profile(repo, user_id) == saved == Profile(values, "provided")
-    with repo._conn.cursor() as cur:
-        _insert_row(cur, "hrv_training_sessions", user_id)
-    with pytest.raises(RecalculationRequiredError):
-        save_profile(repo, user_id, replace(values, load_method="rpe", hr_rest=50))
-    assert load_profile(repo, user_id) == saved
     lighter = replace(values, weight_kg=61.0)
     assert save_profile(repo, user_id, lighter).values == lighter
+
+
+def _loads(repo: HRVRepository, user_id: str) -> list[float | None]:
+    return [row["trimp"] for row in repo.load_training_sessions(user_id)]
+
+
+def test_recalculation_with_the_profile(
+    repo: HRVRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three methods and back, all or nothing, the other account untouched."""
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    day = date(2026, 1, 1)
+    hrv = ProfileValues(hr_max=188, hr_rest=52, sex="female")
+    for user in (user_id, other):
+        save_profile(repo, user, hrv)
+        _import(repo, user, day, seed=1)
+        create_workout(repo, user, _workout(day, hr_mean=140.0, rpe=6))
+        create_workout(repo, user, _workout(day, sport_type="yoga"))
+    theirs, before = _loads(repo, other), _loads(repo, user_id)
+    saved = load_profile(repo, user_id)
+    repo._conn.commit()
+
+    rpe = replace(hrv, load_method="rpe")
+    with pytest.raises(RecalculationRequiredError) as caught:
+        save_profile(repo, user_id, rpe)
+    repo._conn.rollback()  # what leaving the block of the repository does
+    assert caught.value.effect == LoadsEffect(total=2, changed=1, cleared=1)
+    assert (load_profile(repo, user_id), _loads(repo, user_id)) == (saved, before)
+
+    def fail(*_args: object) -> None:
+        raise psycopg2.OperationalError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repo, "update_training_loads", fail)
+        with pytest.raises(psycopg2.OperationalError):
+            save_profile(repo, user_id, rpe, recalculate=True)
+    repo._conn.rollback()
+    assert (load_profile(repo, user_id), _loads(repo, user_id)) == (saved, before)
+
+    save_profile(repo, user_id, rpe, recalculate=True)
+    assert sorted(_loads(repo, user_id), key=str) == [360.0, None]
+    save_profile(repo, user_id, replace(hrv, load_method="banister"), recalculate=True)
+    assert session_load(
+        "banister", 60, hr_mean=140, hr_max=188, hr_rest=52, sex="female"
+    ) in _loads(repo, user_id)
+    save_profile(repo, user_id, hrv, recalculate=True)
+    assert _loads(repo, user_id) == before
+    assert _loads(repo, other) == theirs
 
 
 def _recording(seed: int, protocol: str = "resting") -> Recording:
