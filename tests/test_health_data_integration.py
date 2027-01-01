@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import nullcontext
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import psycopg2
 import pytest
@@ -52,9 +52,11 @@ from app.services.profile import (
 from app.services.series import measurement_series
 from app.services.workouts import (
     WorkoutExistsError,
+    WorkoutImportedError,
     create_workout,
     delete_workout,
     describe_workouts,
+    import_workout,
     list_workouts,
     load_workout,
     update_workout,
@@ -630,6 +632,40 @@ def test_workout_life(repo: HRVRepository) -> None:
     assert delete_workout(repo, user_id, workout_id)
     assert list_workouts(repo, user_id) == []
     assert len(list_workouts(repo, other)) == 1
+
+
+def test_imported_workout(repo: HRVRepository) -> None:
+    """Recognised by its start time, per account, until it is deleted."""
+    user_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    day = date(2026, 1, 1)
+    start = datetime(2026, 1, 1, 6, 30, tzinfo=UTC)
+    for user in (user_id, other):
+        save_profile(repo, user, ProfileValues(load_method="rpe"))
+
+    def add(user: str, **options: object):
+        return import_workout(
+            repo, user, _workout(day, rpe=5), start_time=start, hr_peak=171.0, **options
+        )
+
+    typed = create_workout(repo, user_id, _workout(day, duration_min=58.0))
+    with pytest.raises(WorkoutExistsError) as exists:
+        add(user_id)
+    assert exists.value.existing == typed
+
+    found = add(user_id, allow_duplicate=True)
+    assert found.row["source"] == "file"
+    assert found.row["start_time"] == start
+    assert found.row["hr_peak"] == 171.0
+    assert found.load.load == 300
+    update_workout(
+        repo, user_id, found.row["activity_id"], {"date": day + timedelta(days=1)}
+    )
+    with pytest.raises(WorkoutImportedError):
+        add(user_id, allow_duplicate=True)
+    assert add(other).load.load == 300
+
+    assert delete_workout(repo, user_id, found.row["activity_id"])
+    assert add(user_id, allow_duplicate=True).row["start_time"] == start
 
 
 def test_workout_list(repo: HRVRepository) -> None:

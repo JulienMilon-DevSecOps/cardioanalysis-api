@@ -71,18 +71,51 @@ class TestPreview:
         assert body["suggested_type"] == "orthostatic"
 
     @pytest.mark.parametrize(
-        ("beats", "sport", "n_beats"),
-        [(_RESTING, "running", 330), ([], "cycling", 0)],
+        ("beats", "sport", "code"),
+        [
+            (_RESTING, "running", "running"),
+            ([], "cycling", "cycling"),
+            ([], "rock_climbing", "other"),  # unknown to cardiolab
+        ],
     )
     def test_workout_is_described(
-        self, client: TestClient, user_id: str, beats: list, sport: str, n_beats: int
+        self, client: TestClient, user_id: str, beats: list, sport: str, code: str
     ) -> None:
         """A sport makes a workout, with or without RR intervals."""
-        body = _preview(client, user_id, fit_file(beats, sport=sport)).json()
+        content = fit_file(beats, sport=sport, hr=142, duration=3690)
+
+        body = _preview(client, user_id, content).json()
 
         assert body["suggested_type"] == "workout"
-        assert body["n_beats"] == n_beats
-        assert (body["quality"] is None) == (n_beats == 0)
+        assert body["date"] == "2026-01-15"
+        assert (body["n_beats"], body["quality"]) == (0, None)
+        assert body["duration_sec"] == 3690
+        assert body["workout"] == {
+            "start_time": "2026-01-15T06:30:00Z",
+            "sport": code,
+            "duration_min": 61.5,
+            "hr_mean": 142,
+        }
+
+    @pytest.mark.parametrize(
+        ("values", "duration", "hr_mean"),
+        [
+            ({"hr": 0}, 10, None),
+            ({"hr": 29}, 10, None),
+            ({"hr": 251}, 10, None),
+            ({"duration": 0}, None, 60),
+            ({"duration": 90_000, "step": 9000}, None, 60),
+        ],
+    )
+    def test_impossible_values_are_left_out(
+        self, client: TestClient, user_id: str, values: dict, duration, hr_mean
+    ) -> None:
+        """The user enters what the file does not say."""
+        content = fit_file([], sport="running", **values)
+
+        workout = _preview(client, user_id, content).json()["workout"]
+
+        assert (workout["duration_min"], workout["hr_mean"]) == (duration, hr_mean)
 
     def test_activity_without_a_precise_sport(
         self, client: TestClient, user_id: str
@@ -91,6 +124,7 @@ class TestPreview:
         body = _preview(client, user_id, fit_file(_RESTING, sport="training")).json()
 
         assert body["suggested_type"] == "resting"
+        assert body["workout"] is None
 
     @pytest.mark.parametrize("records", [True, False])
     def test_without_rr(self, client: TestClient, user_id: str, records: bool) -> None:
@@ -262,7 +296,8 @@ class TestFitReader:
         _preview(client, user_id, text)
         assert taken == []
         _preview(client, user_id, fit_file(_RESTING))
-        assert taken == [imports.FIT_WAIT_SEC]
+        # Once as a workout, once as a measurement
+        assert taken == [imports.FIT_WAIT_SEC] * 2
 
     @pytest.mark.parametrize("call", [_preview, _import])
     def test_busy(
@@ -364,6 +399,21 @@ class TestTooManyBeats:
 
         assert seen["max_beats"] == imports.MAX_FILE_BEATS
         assert caught.value.code == "recording_too_long"
+
+    def test_long_workout(
+        self, client: TestClient, user_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The beats of a workout are not used: no limit, no analysis."""
+
+        def never(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("the beats were analysed")
+
+        monkeypatch.setattr(imports, "inspect_recording", never)
+
+        response = _preview(client, user_id, fit_file(self._LONG, sport="running"))
+
+        assert response.status_code == 200
+        assert response.json()["suggested_type"] == "workout"
 
     def test_limit_included(self, client: TestClient, user_id: str) -> None:
         """Exactly ``MAX_FILE_BEATS`` beats: described."""
