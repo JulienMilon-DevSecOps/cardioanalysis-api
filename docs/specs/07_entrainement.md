@@ -70,6 +70,16 @@ dans une liste commune au site et à l'application mobile.
 | **ENT-32** | Le détail donne le score de forme du matin et celui du **lendemain exact**, pour la mesure principale, s'ils existent. | auto |
 | **ENT-33** | Ces scores sont absents si la fonctionnalité « Forme du jour » (`readiness`) est fermée. Le reste du détail demande seulement `training.sessions`. | auto |
 
+## Calendrier
+
+| Règle | Description | Vérifiée par |
+|---|---|---|
+| **ENT-34** | Le calendrier donne **tous les jours** de la période, même vides : types de mesure, score de la mesure principale, séances dans l'ordre de la journée. Mêmes limites de période que les courbes (ENT-27). | auto |
+| **ENT-35** | Un matin est mesuré quel que soit le type de mesure et la qualité du signal : on montre l'assiduité. | auto |
+| **ENT-36** | La **régularité** est la part des matins mesurés. Elle se compte depuis la toute première mesure, si elle tombe dans la période : personne n'est jugé sur les jours d'avant. Sans mesure, elle n'est pas donnée. | auto |
+| **ENT-37** | Il faut un compte approuvé, sans fonctionnalité à ouvrir, comme pour la liste des mesures. | auto |
+| **ENT-38** | Les scores sont absents si « Forme du jour » (`readiness`) est fermée, et les séances si `training.sessions` l'est. « Fermé » se distingue de « aucune séance ». | auto |
+
 ## Refus
 
 | Situation | Statut | Code | Règle |
@@ -89,5 +99,4 @@ dans une liste commune au site et à l'application mobile.
 - Ajouter ses propres sports.
 - Recalcul de toutes les charges quand le profil change : spec [04](04_profil-sportif.md), `PRF-07`.
 - Import d'un fichier de séance : spec [05](05_import-et-mesures.md), `IMP-61` à `IMP-67`.
-- Calendrier : issue suivante de la 0.6.0.
 - Courbe de fréquence cardiaque d'une séance et analyses : version 0.8.0.

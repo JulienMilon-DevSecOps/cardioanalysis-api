@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 V011 before starting the API** (command in the README, *Database and migrations*): without it, the
 training sessions cannot be read. No reprocessing. Open the feature `training.sessions`.
 
+### Added — calendar (#62)
+
+* `GET /v1/calendar`: measured mornings, readiness and workouts of each day, and the share of
+  measured mornings since the first measurement.
+
 ### Added — detail of a workout (#61)
 
 * `GET /v1/workouts/{id}` explains the load (`load_explanation`), gives what the workout changes

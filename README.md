@@ -105,6 +105,7 @@ cardioanalysis-api/
 │   │   ├── workouts.py       #   /v1/workouts
 │   │   ├── workout_views.py  #   Answers shared by workouts and imports
 │   │   ├── training_load.py  #   /v1/training-load
+│   │   ├── calendar.py       #   /v1/calendar
 │   │   ├── periods.py        #   Days and periods asked for, shared
 │   │   ├── reference.py      #   /v1/reference (sports)
 │   │   ├── consents.py       #   /v1/me/consents
@@ -130,6 +131,7 @@ cardioanalysis-api/
 │   │   ├── measurements.py   #   Measurements: analysis, storage, scores of the next days
 │   │   ├── workouts.py       #   Workouts: storage, load, missing data
 │   │   ├── training_load.py  #   Fatigue, fitness, freshness, totals
+│   │   ├── calendar.py       #   Measured mornings and workouts, regularity
 │   │   ├── sports.py         #   Sports reference, from cardiolab
 │   │   ├── consents.py       #   Consent rules and history
 │   │   ├── settings.py       #   app_settings table
@@ -626,6 +628,27 @@ Rules `ENT` in [docs/specs/07](docs/specs/07_entrainement.md). Everything is com
 - **Pending workouts** count in `duration_min` and `sessions`, not in the loads: the curves are then too low.
 - `to` or `date` in the future → `422 future_date`.
 
+### Calendar
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| GET    | `/v1/calendar?from=&to=` | approved | Measured mornings and workouts, day by day, over 366 days at most |
+
+```json
+{
+  "regularity": {"measured_days": 11, "counted_days": 14, "measured_pct": 78.57142857142857},
+  "days": [{
+    "date": "2027-01-04", "measurements": ["resting"], "score": 62.4, "zone": "good_recovery",
+    "workouts": [{"id": "…", "sport": "running", "duration_min": 60.0, "load": 300.0}]
+  }]
+}
+```
+
+- **Days**: all those of the period, empty ones included. `score` is that of the primary protocol.
+- **Regularity**: share of the measured mornings, whatever the protocol and the signal quality, counted from the very first measurement on. `measured_pct` is `null` without any.
+- **Features**: none is required. `score` and `zone` are `null` if `readiness` is off, `workouts` is `null` if `training.sessions` is off.
+- `to` in the future → `422 future_date`.
+
 ### Reference lists
 
 | Method | Endpoint | Access | Description |
@@ -714,9 +737,9 @@ Business errors have the shape `{"detail": {"code": "...", "message": "..."}}`. 
 | `Host` header not in `ALLOWED_HOSTS` | 400 | `invalid_host` |
 | Request body over 64 KB, outside `/v1/imports` | 413 | `request_too_large` (+ `max_size_kb`) |
 | Importing a measurement for a day that has one, without `replace` | 409 | `measurement_exists` (+ `measurement`) |
-| Importing, or recording a workout, with a future date; training load up to a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
+| Importing, or recording a workout, with a future date; training load or calendar up to a future date; recording under 1 minute; orthostatic test without its two phases; signal that is not a heart rhythm | 422 | `future_date`, `recording_too_short`, `phases_not_detected`, `unusable_signal` |
 | File of an unknown or unsupported format; empty or damaged; without RR intervals; too long; workout sent as a measurement | 422 | `unsupported_format`, `unreadable_file`, `no_rr_intervals`, `recording_too_long`, `workout_not_supported` |
-| Measurements, workouts, readiness, stability and training load: `from` after `to`; readiness, stability or training load over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
+| Measurements, workouts, readiness, stability, training load and calendar: `from` after `to`; readiness, stability, training load or calendar over more than 366 days; phase asked for a resting measurement or a series over time | 422 | `invalid_period`, `period_too_long`, `phase_not_available` |
 | Deleting the only approved administrator | 409 | `last_admin` |
 | Withdrawing a required agreement (`age_18`, `terms`, `health_data`) | 409 | `use_account_deletion` |
 | Switching off, or overriding, a locked feature | 409 | `feature_locked` |
